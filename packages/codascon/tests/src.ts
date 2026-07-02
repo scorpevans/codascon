@@ -89,13 +89,14 @@ class TraceMiddleware extends MiddlewareCommand<object, Ctx, Res, [Rock, Gem]> {
 // ─── §MC1b — Complete MiddlewareCommand: run() still uncallable ───────────────
 //
 // A fully covered MiddlewareCommand (all resolvers present) still cannot call run().
-// MiddlewareCommand.run() is @internal and declares `this: never`, which makes every
-// call site a type error regardless of resolver coverage.
+// MiddlewareCommand.run() declares `this: never`, which makes every call site a type
+// error regardless of resolver coverage. This proves the src surface; §14j6 in
+// test.constraints.ts proves the same contract on the published d.ts.
 
 {
   const _mc1b = new TraceMiddleware("t", []);
   const _mc1b_run = () => {
-    // @ts-expect-error — MiddlewareCommand.run() declares `this: never` (@internal);
+    // @ts-expect-error — MiddlewareCommand.run() declares `this: never`;
     // uncallable even when all resolvers are present.
     _mc1b.run(new Rock(1), { factor: 1 });
   };
@@ -119,7 +120,7 @@ class TraceMiddleware extends MiddlewareCommand<object, Ctx, Res, [Rock, Gem]> {
   }
   const cmd = new CoveredMw();
   const _14j5 = () => {
-    // @ts-expect-error — MiddlewareCommand.run() is always uncallable (this: never, @internal)
+    // @ts-expect-error — MiddlewareCommand.run() is always uncallable (this: never)
     cmd.run(new Dog("Rex", "Lab"), "");
   };
   void _14j5;
