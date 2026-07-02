@@ -125,7 +125,7 @@ For each YAML entry, odetovibe emits:
 | middleware strategy                 | `class StrategyName extends TemplateName`                                                      |
 | `command` with `middleware:` list   | Adds `override get middleware()` returning the registered middleware instances                 |
 
-All classes are fully typed — generic parameters, resolver method signatures, hook properties — so the compiler enforces the codascon protocol from the first run.
+All classes are fully typed — generic parameters, resolver method signatures, subject narrowing — so the compiler enforces the codascon protocol from the first run.
 
 ## License
 

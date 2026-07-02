@@ -176,7 +176,7 @@ class CheckoutCommand extends Command<Person, Equipment, CheckoutResult, [Studen
 
 abstract class CheckoutTemplate<
   SU extends CommandSubjectUnion<CheckoutCommand>,
-> implements Template<CheckoutCommand, [], SU> {
+> implements Template<CheckoutCommand, SU> {
   execute(subject: SU, equipment: Equipment): CheckoutResult {
     return this.approve(subject, equipment as Equipment & { days: number }); // days filled at runtime
   }
@@ -198,18 +198,17 @@ class ProfessorCheckout extends CheckoutTemplate<Professor> {
 }
 ```
 
-### Command Hooks
+### Invoking Other Commands from `execute`
 
-`Template`s declare dependencies on other `Command`s via the `H` parameter. Hook properties are named after the Command's `commandName` — the compiler enforces both presence and subject coverage at the `implements` site.
+A `Template`'s `execute` can invoke another `Command` — hold it as an ordinary field and call `this.<field>.run(subject, object)`. The **call site is type-checked**: if the field Command's subject union does not cover the Template's `SU`, it is a compile error, so a coverage gap can never reach runtime.
 
-Building on the previous section, add `LogCommand` (from Quick Start) as a hook:
+Building on the previous section, add `LogCommand` (from Quick Start):
 
 ```typescript
 abstract class CheckoutTemplate<
   SU extends CommandSubjectUnion<CheckoutCommand>,
-> implements Template<CheckoutCommand, [LogCommand], SU> {
-  // [LogCommand] added
-  readonly log = new LogCommand(); // hook — shared across all Strategies
+> implements Template<CheckoutCommand, SU> {
+  private readonly log = new LogCommand(); // a plain field — shared across all Strategies
 
   execute(subject: SU, equipment: Equipment): CheckoutResult {
     // pattern to make visible that execute expects enrichment from middleware
@@ -218,7 +217,7 @@ abstract class CheckoutTemplate<
     };
     this.log.run(subject, {
       message: `checking out "${equipment.name}" for ${equipment.days} days`,
-    });
+    }); // compile error here if LogCommand does not cover every subject in SU
     return this.approve(subject, enrichedEquipment);
   }
 
@@ -226,9 +225,8 @@ abstract class CheckoutTemplate<
 }
 ```
 
-- Hook properties can also be `abstract` — requiring each Strategy to provide its own instance
-- Hooks can be injected via the resolver method when constructing the Strategy
-- The compiler rejects a hook whose subject union does not cover the Template's `SU`
+- The field can be `abstract` — requiring each Strategy to provide its own instance
+- Prefer splitting domain logic across several `Command`s over concentrating it in one `execute` body
 
 ### Middleware
 
@@ -242,8 +240,8 @@ import { MiddlewareCommand, type MiddlewareTemplate, type Runnable } from "codas
 //   Professor: default 14 days, max 30
 abstract class CheckoutMiddlewareTemplate<
   SU extends CommandSubjectUnion<CheckoutMiddleware>,
-> implements MiddlewareTemplate<CheckoutMiddleware, [LogCommand], SU> {
-  readonly log = new LogCommand();
+> implements MiddlewareTemplate<CheckoutMiddleware, SU> {
+  private readonly log = new LogCommand(); // plain field — call-site checked below
 
   execute<T extends SU>(
     subject: T,
@@ -284,7 +282,7 @@ class CheckoutMiddleware extends MiddlewareCommand<
   resolveProfessor(
     _p: Professor,
     _e: Equipment,
-  ): MiddlewareTemplate<CheckoutMiddleware, [LogCommand], Professor> {
+  ): MiddlewareTemplate<CheckoutMiddleware, Professor> {
     return this.forProfessor;
   }
 }
@@ -412,7 +410,7 @@ Additional implementation rules:
 
 - All Templates are abstract classes; `execute` is always concrete on the Template — Strategies override `protected abstract` methods or fields, not `execute` directly
 - Apply the template method pattern in `execute`: extract variable behaviour into `protected abstract` methods or fields that Strategies implement
-- Use commandHooks liberally: when `execute` invokes another domain operation, declare it as a hook Command on the Template — prefer splitting logic across multiple Commands over concentrating it in a single `execute` body
+- When `execute` invokes another domain operation, hold that `Command` as a plain field and call `this.<field>.run(subject, object)` (the call site enforces subject coverage) — prefer splitting logic across multiple Commands over concentrating it in a single `execute` body
 - Use singletons for Command, Template, and Strategy instances whenever custom constructor arguments are not required — instantiate once and reuse
 - Use middleware for cross-cutting concerns such as logging, auditing, timing, and default enrichments — prefer a middleware Command over duplicating the same logic in individual Templates or Strategies
 - Default-resolve subjects that share one catch-all instead of repeating it across resolver methods — list those subjects in the Command's defaulted-subjects tuple (the fifth type parameter; `defaultSubjects` in YAML) and implement the callable `readonly defaultResolver = (subject, object) => …`, which receives the dispatched subject/object like a resolver method and returns the Template. The defaulted subjects are explicit, so a forgotten subject is a compile error rather than being silently absorbed; the returned Template need only cover the defaulted subjects, not the full union

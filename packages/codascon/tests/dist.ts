@@ -69,10 +69,10 @@ type _CP2b = Expect<Equal<SubjectResolverName<Admin>, "resolveAdmin">>;
 
 class HandleRequest extends Command<object, Ctx, Res, [User, Admin]> {
   readonly commandName = "handleRequest" as const;
-  resolveUser(_u: User, _c: Readonly<Ctx>): Template<HandleRequest, [], User> {
+  resolveUser(_u: User, _c: Readonly<Ctx>): Template<HandleRequest, User> {
     return { execute: (_s, _o) => ({ status: 200, body: "user" }) };
   }
-  resolveAdmin(_a: Admin, _c: Readonly<Ctx>): Template<HandleRequest, [], Admin> {
+  resolveAdmin(_a: Admin, _c: Readonly<Ctx>): Template<HandleRequest, Admin> {
     return { execute: (_s, _o) => ({ status: 200, body: "admin" }) };
   }
 }
@@ -89,39 +89,11 @@ type _CP8 = Expect<Equal<CommandResolvedSubjects<HandleRequest>, User | Admin>>;
 /* Using CommandSubjectUnion<C> as a direct annotation resolves eagerly to the union.
    The generic constraint form (<T extends CommandSubjectUnion<C>>) is deferred and must
    not be used — accessing subject members through T fails. */
-const _cp9: Template<HandleRequest, [], User | Admin> = {
+const _cp9: Template<HandleRequest, User | Admin> = {
   execute(subject: CommandSubjectUnion<HandleRequest>, _ctx: Ctx): Res {
     return { status: 200, body: subject.resolverName };
   },
 };
-
-// ─── §CP10: Template in implements clause with hooks ─────────────────────────
-
-class LogCommand extends Command<object, unknown, void, [User, Admin]> {
-  readonly commandName = "log" as const;
-  resolveUser(_u: User, _c: Readonly<unknown>): Template<LogCommand, [], User> {
-    return { execute: () => undefined };
-  }
-  resolveAdmin(_a: Admin, _c: Readonly<unknown>): Template<LogCommand, [], Admin> {
-    return { execute: () => undefined };
-  }
-}
-
-abstract class AuditedTemplate<SU extends User | Admin> implements Template<
-  HandleRequest,
-  [LogCommand],
-  SU
-> {
-  readonly log = new LogCommand();
-  abstract execute(subject: SU, ctx: Ctx): Res;
-}
-
-class _AuditedUserHandler extends AuditedTemplate<User> {
-  execute(_u: User, _ctx: Ctx): Res {
-    this.log.run(_u, {});
-    return { status: 200, body: "audited user" };
-  }
-}
 
 // ─── §CP11: MiddlewareTemplate as resolver return type annotation ─────────────
 
@@ -132,13 +104,13 @@ class _AuditedUserHandler extends AuditedTemplate<User> {
 
 class AuthnMiddleware extends MiddlewareCommand<object, Ctx, Res, [User, Admin]> {
   readonly commandName = "authn" as const;
-  resolveUser(_u: User, _c: Readonly<Ctx>): MiddlewareTemplate<AuthnMiddleware, [], User> {
+  resolveUser(_u: User, _c: Readonly<Ctx>): MiddlewareTemplate<AuthnMiddleware, User> {
     return {
       execute: <T extends User>(_s: T, _o: Ctx, inner?: Runnable<T, Ctx, Res>) =>
         inner!.run(_s, _o),
     };
   }
-  resolveAdmin(_a: Admin, _c: Readonly<Ctx>): MiddlewareTemplate<AuthnMiddleware, [], Admin> {
+  resolveAdmin(_a: Admin, _c: Readonly<Ctx>): MiddlewareTemplate<AuthnMiddleware, Admin> {
     return {
       execute: <T extends Admin>(_s: T, _o: Ctx, inner?: Runnable<T, Ctx, Res>) =>
         inner!.run(_s, _o),
@@ -158,10 +130,10 @@ class _HandleRequestWithMiddleware extends Command<object, Ctx, Res, [User, Admi
   override get middleware() {
     return [this.mw];
   }
-  resolveUser(_u: User, _c: Readonly<Ctx>): Template<_HandleRequestWithMiddleware, [], User> {
+  resolveUser(_u: User, _c: Readonly<Ctx>): Template<_HandleRequestWithMiddleware, User> {
     return { execute: (_s, _o) => ({ status: 200, body: "user" }) };
   }
-  resolveAdmin(_a: Admin, _c: Readonly<Ctx>): Template<_HandleRequestWithMiddleware, [], Admin> {
+  resolveAdmin(_a: Admin, _c: Readonly<Ctx>): Template<_HandleRequestWithMiddleware, Admin> {
     return { execute: (_s, _o) => ({ status: 200, body: "admin" }) };
   }
 }
@@ -169,8 +141,8 @@ class _HandleRequestWithMiddleware extends Command<object, Ctx, Res, [User, Admi
 // ─── §CP13: MiddlewareCommand defaultResolver without annotation (inference) ──
 
 /* Correct pattern: let TypeScript infer the type of defaultResolver from the callable.
-   defaultResolver is a `(subject, object) => MiddlewareTemplate<C, [], SU>` — the returned
-   object literal satisfies MiddlewareTemplate<C, [], SU> structurally. execute must be
+   defaultResolver is a `(subject, object) => MiddlewareTemplate<C, SU>` — the returned
+   object literal satisfies MiddlewareTemplate<C, SU> structurally. execute must be
    generic (<T extends SU>) to match the required shape. */
 
 class _AuthnMiddlewareDefault extends MiddlewareCommand<object, Ctx, Res, [User, Admin]> {
@@ -198,7 +170,7 @@ class _AuthnMiddlewareAnnotated extends MiddlewareCommand<object, Ctx, Res, [Use
   override readonly defaultResolver: (
     subject: User | Admin,
     object: Ctx,
-  ) => MiddlewareTemplate<_AuthnMiddlewareAnnotated, [], User | Admin> = (subject, object) => ({
+  ) => MiddlewareTemplate<_AuthnMiddlewareAnnotated, User | Admin> = (subject, object) => ({
     execute: <T extends User | Admin>(_s: T, _o: Ctx, inner: Runnable<T, Ctx, Res>) =>
       inner.run(_s, _o),
   });
@@ -208,7 +180,7 @@ class _AuthnMiddlewareAnnotated extends MiddlewareCommand<object, Ctx, Res, [Use
 /*
  * Same fix applies to regular Commands: Template<C, H, SU> as defaultResolver's
  * return-type annotation previously caused TS2589 for the same reason. Now compiles
- * cleanly. defaultResolver is a `(subject, object) => Template<C, [], SU>` callable.
+ * cleanly. defaultResolver is a `(subject, object) => Template<C, SU>` callable.
  */
 
 class _HandleRequestWithDefault extends Command<object, Ctx, Res, [User, Admin]> {
@@ -216,7 +188,7 @@ class _HandleRequestWithDefault extends Command<object, Ctx, Res, [User, Admin]>
   override readonly defaultResolver: (
     subject: User | Admin,
     object: Ctx,
-  ) => Template<_HandleRequestWithDefault, [], User | Admin> = (subject, object) => ({
+  ) => Template<_HandleRequestWithDefault, User | Admin> = (subject, object) => ({
     execute: (_s: User | Admin, _o: Ctx): Res => ({ status: 200, body: "default" }),
   });
 }

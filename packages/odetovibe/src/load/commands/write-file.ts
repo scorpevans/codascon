@@ -332,7 +332,7 @@ function mergeMethod(existing: MethodDeclaration, generated: MethodDeclaration):
 
 /**
  * Extract the base type name from an implements text, before any `<`.
- * Used to match `Template<Cmd, [], OldFoo>` with `Template<Cmd, [], NewFoo>`.
+ * Used to match `Template<Cmd, OldFoo>` with `Template<Cmd, NewFoo>`.
  */
 function implBaseName(text: string): string {
   return text.split("<")[0].trim();
@@ -678,7 +678,7 @@ function conflictPath(outputPath: string): string {
 // directories, and writes the SourceFile's full text to disk.
 // ═══════════════════════════════════════════════════════════════════
 
-abstract class OverwriteWriter implements Template<WriteFileCommand, [], SourceFileEntry> {
+abstract class OverwriteWriter implements Template<WriteFileCommand, SourceFileEntry> {
   async execute(subject: SourceFileEntry, object: Readonly<WriteContext>): Promise<WriteResult> {
     const outputPath = resolveOutputPath(subject.sourceFile.getFilePath(), object.targetDir);
     fs.mkdirSync(path.dirname(outputPath), { recursive: true });
@@ -703,7 +703,7 @@ class OverwriteWriterDefault extends OverwriteWriter {}
 // module.
 // ═══════════════════════════════════════════════════════════════════
 
-abstract class MergeWriter implements Template<WriteFileCommand, [], SourceFileEntry> {
+abstract class MergeWriter implements Template<WriteFileCommand, SourceFileEntry> {
   async execute(subject: SourceFileEntry, object: Readonly<WriteContext>): Promise<WriteResult> {
     const outputPath = resolveOutputPath(subject.sourceFile.getFilePath(), object.targetDir);
     fs.mkdirSync(path.dirname(outputPath), { recursive: true });
@@ -740,7 +740,7 @@ class MergeWriterDefault extends MergeWriter {}
 // If no conflict, performs a normal merge in-place.
 // ═══════════════════════════════════════════════════════════════════
 
-abstract class StrictMergeWriter implements Template<WriteFileCommand, [], SourceFileEntry> {
+abstract class StrictMergeWriter implements Template<WriteFileCommand, SourceFileEntry> {
   async execute(subject: SourceFileEntry, object: Readonly<WriteContext>): Promise<WriteResult> {
     const outputPath = resolveOutputPath(subject.sourceFile.getFilePath(), object.targetDir);
     fs.mkdirSync(path.dirname(outputPath), { recursive: true });

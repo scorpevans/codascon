@@ -61,7 +61,7 @@ class TraceMiddleware extends MiddlewareCommand<object, Ctx, Res, [Rock, Gem]> {
     super();
   }
 
-  resolveRock(_: Rock, __: Readonly<Ctx>): MiddlewareTemplate<TraceMiddleware, any[], Rock> {
+  resolveRock(_: Rock, __: Readonly<Ctx>): MiddlewareTemplate<TraceMiddleware, Rock> {
     const { label, log } = this;
     return {
       execute<T extends Rock>(s: T, o: Ctx, inner: Runnable<T, Ctx, Res>): Res {
@@ -73,7 +73,7 @@ class TraceMiddleware extends MiddlewareCommand<object, Ctx, Res, [Rock, Gem]> {
     };
   }
 
-  resolveGem(_: Gem, __: Readonly<Ctx>): MiddlewareTemplate<TraceMiddleware, any[], Gem> {
+  resolveGem(_: Gem, __: Readonly<Ctx>): MiddlewareTemplate<TraceMiddleware, Gem> {
     const { label, log } = this;
     return {
       execute<T extends Gem>(s: T, o: Ctx, inner: Runnable<T, Ctx, Res>): Res {

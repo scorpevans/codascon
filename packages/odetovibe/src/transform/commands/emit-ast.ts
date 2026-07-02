@@ -269,7 +269,7 @@ function maybeAsync(typeRef: string, returnAsync: boolean | undefined): string {
   return returnAsync ? `Promise<${typeRef}>` : typeRef;
 }
 
-abstract class SubjectClassEmitter implements Template<EmitAstCommand, [], SubjectTypeEntry> {
+abstract class SubjectClassEmitter implements Template<EmitAstCommand, SubjectTypeEntry> {
   execute(subject: SubjectTypeEntry, object: Readonly<EmitContext>): EmitResult {
     const filePath = domainTypesFilePath(object.configIndex.namespace);
     const sf = getOrCreate(object.project, filePath);
@@ -299,7 +299,7 @@ class SubjectClassEmitterDefault extends SubjectClassEmitter {}
 // Target: <ns>/domain-types.ts  (or domain-types.ts if no namespace)
 // ═══════════════════════════════════════════════════════════════════
 
-abstract class InterfaceEmitter implements Template<EmitAstCommand, [], PlainTypeEntry> {
+abstract class InterfaceEmitter implements Template<EmitAstCommand, PlainTypeEntry> {
   execute(subject: PlainTypeEntry, object: Readonly<EmitContext>): EmitResult {
     const filePath = domainTypesFilePath(object.configIndex.namespace);
     const sf = getOrCreate(object.project, filePath);
@@ -317,7 +317,7 @@ class InterfaceEmitterDefault extends InterfaceEmitter {}
 //          readonly commandName = "foo" as const;
 //          private readonly strategy1 = new Strategy1();
 //          private readonly strategy2 = new Strategy2();
-//          resolveS1(subject: S1, object: Readonly<O>): Template<FooCommand, [], S1> {
+//          resolveS1(subject: S1, object: Readonly<O>): Template<FooCommand, S1> {
 //            return this.strategy1; // @odetovibe-generated
 //          }
 //          ...
@@ -325,7 +325,7 @@ class InterfaceEmitterDefault extends InterfaceEmitter {}
 // Target: <namespace>/commands/<cmd-name>.ts
 // ═══════════════════════════════════════════════════════════════════
 
-abstract class CommandClassEmitter implements Template<EmitAstCommand, [], CommandEntry> {
+abstract class CommandClassEmitter implements Template<EmitAstCommand, CommandEntry> {
   execute(subject: CommandEntry, object: Readonly<EmitContext>): EmitResult {
     const { configIndex } = object;
     const { key, config } = subject;
@@ -436,7 +436,7 @@ abstract class CommandClassEmitter implements Template<EmitAstCommand, [], Comma
         candidateClasses.length > 0 &&
         candidateClasses.every((c) => !configIndex.abstractTemplates.has(`${key}.${c}`));
       method.setReturnType(
-        allConcrete ? candidateClasses.join(" | ") : `Template<${key}, [], ${subjectRef}>`,
+        allConcrete ? candidateClasses.join(" | ") : `Template<${key}, ${subjectRef}>`,
       );
       // A single concrete candidate → complete resolver returning its singleton; else a stub.
       const fieldName =
@@ -482,7 +482,7 @@ class CommandClassEmitterDefault extends CommandClassEmitter {}
 //
 // FixedTemplateEmitter (isParameterized: false) — SU is fixed:
 //   export abstract class FooTemplate
-//     implements Template<FooCommand, [], S1 | S2> {
+//     implements Template<FooCommand, S1 | S2> {
 //     execute(subject: S1 | S2, object: Readonly<O>): R {
 //       throw new Error("Not implemented"); // @odetovibe-generated
 //     }
@@ -491,16 +491,11 @@ class CommandClassEmitterDefault extends CommandClassEmitter {}
 // Target: <namespace>/commands/<parent-cmd-name>.ts
 // ═══════════════════════════════════════════════════════════════════
 
-abstract class AbstractTemplateEmitter implements Template<
-  EmitAstCommand,
-  [],
-  AbstractTemplateEntry
-> {
+abstract class AbstractTemplateEmitter implements Template<EmitAstCommand, AbstractTemplateEntry> {
   /** Add the type parameter (if any) and implements clause to the emitted class. */
   protected abstract applyClassSignature(
     cls: ClassDeclaration,
     commandKey: string,
-    hooksParam: string,
     suRef: string,
   ): void;
 
@@ -541,25 +536,9 @@ abstract class AbstractTemplateEmitter implements Template<
     ensureTypeImport(sf, retSrc, cmdEntry.config.returnType);
     ensureTypeImport(sf, objSrc, cmdEntry.config.objectType);
 
-    const hookEntries = Object.entries(config.commandHooks ?? {});
-    const hookTypes = hookEntries.map(([, cmdRef]) => cmdRef);
-
-    for (const cmdRef of hookTypes) {
-      ensureValueImport(sf, hookImportPath(cmdRef, namespace), cmdRef);
-    }
-
-    const hooksParam = hookTypes.length > 0 ? `[${hookTypes.join(", ")}]` : "[]";
     const cls = sf.addClass({ name: key, isAbstract: true, isExported: false });
 
-    this.applyClassSignature(cls, commandKey, hooksParam, suRef);
-
-    for (const [propName, cmdRef] of hookEntries) {
-      cls.addProperty({
-        name: propName,
-        isReadonly: true,
-        initializer: `new ${cmdRef}()`, // @odetovibe-generated
-      });
-    }
+    this.applyClassSignature(cls, commandKey, suRef);
 
     const executeMethod = cls.addMethod({
       name: "execute",
@@ -580,14 +559,9 @@ abstract class AbstractTemplateEmitter implements Template<
 }
 
 class ParameterizedTemplateEmitter extends AbstractTemplateEmitter {
-  protected applyClassSignature(
-    cls: ClassDeclaration,
-    commandKey: string,
-    hooksParam: string,
-    suRef: string,
-  ): void {
+  protected applyClassSignature(cls: ClassDeclaration, commandKey: string, suRef: string): void {
     cls.addTypeParameter({ name: "SU", constraint: suRef });
-    cls.addImplements(`Template<${commandKey}, ${hooksParam}, SU>`);
+    cls.addImplements(`Template<${commandKey}, SU>`);
   }
 
   protected subjectParamType(_suRef: string): string {
@@ -596,13 +570,8 @@ class ParameterizedTemplateEmitter extends AbstractTemplateEmitter {
 }
 
 class FixedTemplateEmitter extends AbstractTemplateEmitter {
-  protected applyClassSignature(
-    cls: ClassDeclaration,
-    commandKey: string,
-    hooksParam: string,
-    suRef: string,
-  ): void {
-    cls.addImplements(`Template<${commandKey}, ${hooksParam}, ${suRef}>`);
+  protected applyClassSignature(cls: ClassDeclaration, commandKey: string, suRef: string): void {
+    cls.addImplements(`Template<${commandKey}, ${suRef}>`);
   }
 
   protected subjectParamType(suRef: string): string {
@@ -629,7 +598,7 @@ class FixedTemplateEmitter extends AbstractTemplateEmitter {
 // Target: <namespace>/commands/<grandparent-cmd-name>.ts
 // ═══════════════════════════════════════════════════════════════════
 
-abstract class StrategyClassEmitter implements Template<EmitAstCommand, [], StrategyEntry> {
+abstract class StrategyClassEmitter implements Template<EmitAstCommand, StrategyEntry> {
   /** Ensure the subject type imports needed for the extends clause are present. */
   protected abstract ensureSubjectImports(
     sf: SourceFile,
@@ -680,24 +649,11 @@ abstract class StrategyClassEmitter implements Template<EmitAstCommand, [], Stra
     ensureTypeImport(sf, retSrc, cmdEntry.config.returnType);
     ensureTypeImport(sf, objSrc, cmdEntry.config.objectType);
 
-    const hookOverrides = Object.entries(config.commandHooks ?? {});
-    for (const [, cmdRef] of hookOverrides) {
-      ensureValueImport(sf, hookImportPath(cmdRef, namespace), cmdRef);
-    }
-
-    const cls = sf.addClass({
+    sf.addClass({
       name: key,
       isExported: false,
       extends: this.buildExtendsClause(templateKey, commandKey, isFullUnion, subjectSubset),
     });
-
-    for (const [propName, cmdRef] of hookOverrides) {
-      cls.addProperty({
-        name: propName,
-        isReadonly: true,
-        initializer: `new ${cmdRef}()`, // @odetovibe-generated
-      });
-    }
 
     return { targetFile: filePath };
   }
@@ -767,13 +723,11 @@ class FixedParentStrategyEmitter extends StrategyClassEmitter {
 
 abstract class MiddlewareAbstractTemplateEmitter implements Template<
   EmitAstCommand,
-  [],
   MiddlewareTemplateEntry
 > {
   protected abstract applyClassSignature(
     cls: ClassDeclaration,
     commandKey: string,
-    hooksParam: string,
     suRef: string,
   ): void;
 
@@ -814,25 +768,9 @@ abstract class MiddlewareAbstractTemplateEmitter implements Template<
     ensureTypeImport(sf, retSrc, cmdEntry.config.returnType);
     ensureTypeImport(sf, objSrc, cmdEntry.config.objectType);
 
-    const hookEntries = Object.entries(config.commandHooks ?? {});
-    const hookTypes = hookEntries.map(([, cmdRef]) => cmdRef);
-
-    for (const cmdRef of hookTypes) {
-      ensureValueImport(sf, hookImportPath(cmdRef, namespace), cmdRef);
-    }
-
-    const hooksParam = hookTypes.length > 0 ? `[${hookTypes.join(", ")}]` : "[]";
     const cls = sf.addClass({ name: key, isAbstract: true, isExported: false });
 
-    this.applyClassSignature(cls, commandKey, hooksParam, suRef);
-
-    for (const [propName, cmdRef] of hookEntries) {
-      cls.addProperty({
-        name: propName,
-        isReadonly: true,
-        initializer: `new ${cmdRef}()`, // @odetovibe-generated
-      });
-    }
+    this.applyClassSignature(cls, commandKey, suRef);
 
     const subjectType = this.subjectParamType(suRef);
     const returnTypeStr = maybeAsync(cmdEntry.config.returnType, cmdEntry.config.returnAsync);
@@ -854,14 +792,9 @@ abstract class MiddlewareAbstractTemplateEmitter implements Template<
 }
 
 class MiddlewareParameterizedTemplateEmitter extends MiddlewareAbstractTemplateEmitter {
-  protected applyClassSignature(
-    cls: ClassDeclaration,
-    commandKey: string,
-    hooksParam: string,
-    suRef: string,
-  ): void {
+  protected applyClassSignature(cls: ClassDeclaration, commandKey: string, suRef: string): void {
     cls.addTypeParameter({ name: "SU", constraint: suRef });
-    cls.addImplements(`MiddlewareTemplate<${commandKey}, ${hooksParam}, SU>`);
+    cls.addImplements(`MiddlewareTemplate<${commandKey}, SU>`);
   }
 
   protected subjectParamType(_suRef: string): string {
@@ -870,13 +803,8 @@ class MiddlewareParameterizedTemplateEmitter extends MiddlewareAbstractTemplateE
 }
 
 class MiddlewareFixedTemplateEmitter extends MiddlewareAbstractTemplateEmitter {
-  protected applyClassSignature(
-    cls: ClassDeclaration,
-    commandKey: string,
-    hooksParam: string,
-    suRef: string,
-  ): void {
-    cls.addImplements(`MiddlewareTemplate<${commandKey}, ${hooksParam}, ${suRef}>`);
+  protected applyClassSignature(cls: ClassDeclaration, commandKey: string, suRef: string): void {
+    cls.addImplements(`MiddlewareTemplate<${commandKey}, ${suRef}>`);
   }
 
   protected subjectParamType(suRef: string): string {
@@ -894,7 +822,6 @@ class MiddlewareFixedTemplateEmitter extends MiddlewareAbstractTemplateEmitter {
 
 abstract class MiddlewareStrategyClassEmitter implements Template<
   EmitAstCommand,
-  [],
   MiddlewareStrategyEntry
 > {
   protected abstract ensureSubjectImports(
@@ -945,24 +872,11 @@ abstract class MiddlewareStrategyClassEmitter implements Template<
     ensureTypeImport(sf, retSrc, cmdEntry.config.returnType);
     ensureTypeImport(sf, objSrc, cmdEntry.config.objectType);
 
-    const hookOverrides = Object.entries(config.commandHooks ?? {});
-    for (const [, cmdRef] of hookOverrides) {
-      ensureValueImport(sf, hookImportPath(cmdRef, namespace), cmdRef);
-    }
-
-    const cls = sf.addClass({
+    sf.addClass({
       name: key,
       isExported: false,
       extends: this.buildExtendsClause(templateKey, commandKey, isFullUnion, subjectSubset),
     });
-
-    for (const [propName, cmdRef] of hookOverrides) {
-      cls.addProperty({
-        name: propName,
-        isReadonly: true,
-        initializer: `new ${cmdRef}()`, // @odetovibe-generated
-      });
-    }
 
     return { targetFile: filePath };
   }
@@ -1027,7 +941,7 @@ class MiddlewareFixedParentStrategyEmitter extends MiddlewareStrategyClassEmitte
 // Emits: export class AuditMiddleware extends MiddlewareCommand<B, O, R, [S1, S2]> {
 //          readonly commandName = "auditMiddleware" as const;
 //          private readonly strategy1 = new Strategy1();
-//          resolveS1(subject: S1, object: Readonly<O>): MiddlewareTemplate<AuditMiddleware, [], S1> {
+//          resolveS1(subject: S1, object: Readonly<O>): MiddlewareTemplate<AuditMiddleware, S1> {
 //            return this.strategy1; // @odetovibe-generated
 //          }
 //        }
@@ -1036,7 +950,6 @@ class MiddlewareFixedParentStrategyEmitter extends MiddlewareStrategyClassEmitte
 
 abstract class MiddlewareCommandClassEmitter implements Template<
   EmitAstCommand,
-  [],
   MiddlewareCommandEntry
 > {
   execute(subject: MiddlewareCommandEntry, object: Readonly<EmitContext>): EmitResult {
@@ -1137,9 +1050,7 @@ abstract class MiddlewareCommandClassEmitter implements Template<
         candidateClasses.length > 0 &&
         candidateClasses.every((c) => !configIndex.middlewareTemplates.has(`${key}.${c}`));
       method.setReturnType(
-        allConcrete
-          ? candidateClasses.join(" | ")
-          : `MiddlewareTemplate<${key}, [], ${subjectRef}>`,
+        allConcrete ? candidateClasses.join(" | ") : `MiddlewareTemplate<${key}, ${subjectRef}>`,
       );
       // A single concrete candidate → complete resolver returning its singleton; else a stub.
       const fieldName =

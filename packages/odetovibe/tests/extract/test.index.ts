@@ -22,7 +22,6 @@ import {
   MiddlewareTemplateEntry,
   MiddlewareStrategyEntry,
   ValidateEntryCommand,
-  ValidateCommandHooksCommand,
   parseYaml,
   validateYaml,
 } from "../../src/extract/index.js";
@@ -709,39 +708,6 @@ describe("AbstractTemplateValidator", () => {
     expect(rules(validateCmd.run(entry, indexWithTemplate(entry)))).toContain("subjectSubset");
   });
 
-  it("[commandHook-ref] fails when a commandHooks value is not a known Command", () => {
-    const entry = new AbstractTemplateEntry("AccessTemplate", "Cmd", {
-      isParameterized: true,
-      commandHooks: { audit: "UnknownAuditCommand" },
-      strategies: { DepartmentMatch: {} },
-    });
-    expect(rules(validateCmd.run(entry, indexWithTemplate(entry)))).toContain("commandHook-ref");
-  });
-
-  it("[commandHook-ref] passes when a commandHooks value references a known Command", () => {
-    const auditCmd = new CommandEntry("AuditCmd", {
-      commandName: "audit",
-      baseType: "Person",
-      objectType: "Building",
-      returnType: "AccessResult",
-      resolvers: { Student: "GrantAccess" },
-      templates: { GrantAccess: { isParameterized: false, strategies: {} } },
-    });
-    const entry = new AbstractTemplateEntry("AccessTemplate", "Cmd", {
-      isParameterized: true,
-      commandHooks: { audit: "AuditCmd" },
-      strategies: { DepartmentMatch: {} },
-    });
-    const index: ConfigIndex = {
-      ...indexWithTemplate(entry),
-      commands: new Map([
-        ["Cmd", cmdEntry],
-        ["AuditCmd", auditCmd],
-      ]),
-    };
-    expect(validateCmd.run(entry, index).valid).toBe(true);
-  });
-
   it("[abstract-in-resolvers] fails when abstract template appears bare in parent Command's dispatch", () => {
     const cmdWithBareDispatch = new CommandEntry("Cmd", {
       commandName: "cmd",
@@ -789,7 +755,6 @@ describe("StrategyValidator", () => {
       AccessTemplate: {
         isParameterized: true,
         subjectSubset: ["Student"], // narrows to Student only
-        commandHooks: { audit: "AuditCmd" },
         strategies: { DepartmentMatch: {} },
       },
     },
@@ -799,13 +764,11 @@ describe("StrategyValidator", () => {
   const tplEntry = new AbstractTemplateEntry("AccessTemplate", "Cmd", {
     isParameterized: true,
     subjectSubset: ["Student"],
-    commandHooks: { audit: "AuditCmd" },
     strategies: { DepartmentMatch: {} },
   });
 
   const stratEntry = new StrategyEntry("DepartmentMatch", "AccessTemplate", "Cmd", {
     subjectSubset: ["Student"],
-    commandHooks: { audit: "AuditCmd" },
   });
 
   function baseIndex(): ConfigIndex {
@@ -852,20 +815,6 @@ describe("StrategyValidator", () => {
     expect(rules(validateCmd.run(entry, baseIndex()))).toContain("subjectSubset-parent");
   });
 
-  it("[commandHook-key] fails when a commandHooks key is not declared by the parent Template", () => {
-    const entry = new StrategyEntry("DepartmentMatch", "AccessTemplate", "Cmd", {
-      commandHooks: { logger: "AuditCmd" }, // "logger" not in parent's commandHooks
-    });
-    expect(rules(validateCmd.run(entry, baseIndex()))).toContain("commandHook-key");
-  });
-
-  it("[commandHook-ref] fails when a commandHooks value is not a known Command", () => {
-    const entry = new StrategyEntry("DepartmentMatch", "AccessTemplate", "Cmd", {
-      commandHooks: { audit: "UnknownCommand" }, // "audit" key is valid; Command does not exist
-    });
-    expect(rules(validateCmd.run(entry, baseIndex()))).toContain("commandHook-ref");
-  });
-
   it("[subjectSubset-parent] uses cmdEntry.subjectUnion when parent template has no subjectSubset (line 424 first ?? path)", () => {
     // tpl.config.subjectSubset is undefined → falls through to cmdEntry?.config.subjectUnion.
     // "Professor" is in cmdEntry.subjectUnion ["Student", "Professor"] → no error.
@@ -902,24 +851,6 @@ describe("StrategyValidator", () => {
       abstractTemplates: new Map([["Cmd.AccessTemplate", tplWithoutSubset]]),
     };
     expect(rules(validateCmd.run(entry, index))).toContain("subjectSubset-parent");
-  });
-
-  it("[commandHook-key] parent template without commandHooks — ?? {} path (line 441)", () => {
-    // tpl.config.commandHooks is undefined → Object.keys(undefined ?? {}) = [] → empty parentHookKeys.
-    // Any hookKey in strategy.commandHooks then fails the parentHookKeys.has() check.
-    const tplWithoutHooks = new AbstractTemplateEntry("AccessTemplate", "Cmd", {
-      isParameterized: true,
-      strategies: { DepartmentMatch: {} },
-      // no commandHooks — forces the ?? {} fallback at line 441
-    });
-    const entry = new StrategyEntry("DepartmentMatch", "AccessTemplate", "Cmd", {
-      commandHooks: { audit: "AuditCmd" }, // "audit" not declared by parent → commandHook-key
-    });
-    const index: ConfigIndex = {
-      ...baseIndex(),
-      abstractTemplates: new Map([["Cmd.AccessTemplate", tplWithoutHooks]]),
-    };
-    expect(rules(validateCmd.run(entry, index))).toContain("commandHook-key");
   });
 });
 
@@ -1770,87 +1701,5 @@ describe("MiddlewareStrategyValidator", () => {
       {},
     );
     expect(rules(validateCmd.run(strat, baseIdx()))).toContain("parent-template");
-  });
-});
-
-// ═══════════════════════════════════════════════════════════════════
-// ValidateCommandHooksCommand — middleware routing
-// ═══════════════════════════════════════════════════════════════════
-
-describe("ValidateCommandHooksCommand — MiddlewareTemplateEntry and MiddlewareStrategyEntry routing", () => {
-  const hooksCmd = new ValidateCommandHooksCommand();
-
-  const rock = new SubjectTypeEntry("Rock", { resolverName: "resolveRock" });
-  const ctx = new PlainTypeEntry("Ctx", {});
-  const res = new PlainTypeEntry("Res", {});
-
-  const auditMwEntry = new MiddlewareCommandEntry("AuditMiddleware", {
-    commandName: "audit",
-    baseType: "Ctx",
-    objectType: "Ctx",
-    returnType: "Res",
-    resolvers: { Rock: "AuditRockDefault" },
-    templates: { AuditRock: { isParameterized: false, strategies: { AuditRockDefault: {} } } },
-  });
-
-  function baseIdx(): ConfigIndex {
-    return idx({
-      subjectTypes: new Map([["Rock", rock]]),
-      plainTypes: new Map([
-        ["Ctx", ctx],
-        ["Res", res],
-      ]),
-      middlewareCommands: new Map([["AuditMiddleware", auditMwEntry]]),
-    });
-  }
-
-  it("passes when MiddlewareTemplateEntry commandHooks references a known middlewareCommand", () => {
-    const tpl = new MiddlewareTemplateEntry("TraceRock", "TraceMiddleware", {
-      isParameterized: false,
-      commandHooks: { audit: "AuditMiddleware" },
-      strategies: {},
-    });
-    expect(hooksCmd.run(tpl, baseIdx()).valid).toBe(true);
-  });
-
-  it("[commandHook-ref] fires for MiddlewareTemplateEntry when commandHooks references unknown command", () => {
-    const tpl = new MiddlewareTemplateEntry("TraceRock", "TraceMiddleware", {
-      isParameterized: false,
-      commandHooks: { audit: "NonExistentMiddleware" },
-      strategies: {},
-    });
-    expect(rules(hooksCmd.run(tpl, baseIdx()))).toContain("commandHook-ref");
-  });
-
-  it("passes when MiddlewareStrategyEntry commandHooks is a subset of parent template's keys", () => {
-    const tplEntry = new MiddlewareTemplateEntry("TraceRock", "TraceMiddleware", {
-      isParameterized: false,
-      commandHooks: { audit: "AuditMiddleware" },
-      strategies: {},
-    });
-    const strat = new MiddlewareStrategyEntry("TraceRockDefault", "TraceRock", "TraceMiddleware", {
-      commandHooks: { audit: "AuditMiddleware" },
-    });
-    const index = idx({
-      ...baseIdx(),
-      middlewareTemplates: new Map([["TraceMiddleware.TraceRock", tplEntry]]),
-    });
-    expect(hooksCmd.run(strat, index).valid).toBe(true);
-  });
-
-  it("[commandHook-key] fires for MiddlewareStrategyEntry when hook key not in parent template", () => {
-    const tplEntry = new MiddlewareTemplateEntry("TraceRock", "TraceMiddleware", {
-      isParameterized: false,
-      commandHooks: {}, // no hooks declared
-      strategies: {},
-    });
-    const strat = new MiddlewareStrategyEntry("TraceRockDefault", "TraceRock", "TraceMiddleware", {
-      commandHooks: { audit: "AuditMiddleware" }, // "audit" not in parent
-    });
-    const index = idx({
-      ...baseIdx(),
-      middlewareTemplates: new Map([["TraceMiddleware.TraceRock", tplEntry]]),
-    });
-    expect(rules(hooksCmd.run(strat, index))).toContain("commandHook-key");
   });
 });

@@ -83,10 +83,10 @@ jobs:
           interface Result {}
           class ProcessCmd extends Command<object, Item, Result, [Foo, Bar]> {
             readonly commandName = "process" as const;
-            resolveFoo(s: Foo, o: Readonly<Item>): Template<ProcessCmd, [], Foo> { throw new Error(); }
-            resolveBar(s: Bar, o: Readonly<Item>): Template<ProcessCmd, [], Bar> { throw new Error(); }
+            resolveFoo(s: Foo, o: Readonly<Item>): Template<ProcessCmd, Foo> { throw new Error(); }
+            resolveBar(s: Bar, o: Readonly<Item>): Template<ProcessCmd, Bar> { throw new Error(); }
           }
-          class FooProcessor implements Template<ProcessCmd, [], Foo> {
+          class FooProcessor implements Template<ProcessCmd, Foo> {
             execute(s: Foo, o: Item): Result { return {}; }
           }
           type _SU = CommandSubjectUnion<ProcessCmd>;
