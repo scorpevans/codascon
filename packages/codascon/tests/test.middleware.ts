@@ -48,11 +48,11 @@ type Res = number;
 class MeasureCommand extends Command<object, Ctx, Res, [Rock, Gem]> {
   readonly commandName = "measure" as const;
 
-  resolveRock(_r: Rock, _ctx: Readonly<Ctx>): Template<MeasureCommand, any[], Rock> {
+  resolveRock(_r: Rock, _ctx: Readonly<Ctx>): Template<MeasureCommand, Rock> {
     return { execute: (s, o) => s.weight * o.factor };
   }
 
-  resolveGem(_g: Gem, _ctx: Readonly<Ctx>): Template<MeasureCommand, any[], Gem> {
+  resolveGem(_g: Gem, _ctx: Readonly<Ctx>): Template<MeasureCommand, Gem> {
     return { execute: (s, o) => s.value * o.factor };
   }
 }
@@ -72,7 +72,7 @@ class TraceMiddleware extends MiddlewareCommand<object, Ctx, Res, [Rock, Gem]> {
     super();
   }
 
-  resolveRock(_: Rock, __: Readonly<Ctx>): MiddlewareTemplate<TraceMiddleware, any[], Rock> {
+  resolveRock(_: Rock, __: Readonly<Ctx>): MiddlewareTemplate<TraceMiddleware, Rock> {
     const { label, log } = this;
     return {
       execute<T extends Rock>(s: T, o: Ctx, inner: Runnable<T, Ctx, Res>): Res {
@@ -84,7 +84,7 @@ class TraceMiddleware extends MiddlewareCommand<object, Ctx, Res, [Rock, Gem]> {
     };
   }
 
-  resolveGem(_: Gem, __: Readonly<Ctx>): MiddlewareTemplate<TraceMiddleware, any[], Gem> {
+  resolveGem(_: Gem, __: Readonly<Ctx>): MiddlewareTemplate<TraceMiddleware, Gem> {
     const { label, log } = this;
     return {
       execute<T extends Gem>(s: T, o: Ctx, inner: Runnable<T, Ctx, Res>): Res {
@@ -105,7 +105,7 @@ class EnrichMiddleware extends MiddlewareCommand<object, Ctx, Res, [Rock, Gem]> 
     super();
   }
 
-  resolveRock(_: Rock, __: Readonly<Ctx>): MiddlewareTemplate<EnrichMiddleware, any[], Rock> {
+  resolveRock(_: Rock, __: Readonly<Ctx>): MiddlewareTemplate<EnrichMiddleware, Rock> {
     const { bonus } = this;
     return {
       execute<T extends Rock>(s: T, o: Ctx, inner: Runnable<T, Ctx, Res>): Res {
@@ -114,7 +114,7 @@ class EnrichMiddleware extends MiddlewareCommand<object, Ctx, Res, [Rock, Gem]> 
     };
   }
 
-  resolveGem(_: Gem, __: Readonly<Ctx>): MiddlewareTemplate<EnrichMiddleware, any[], Gem> {
+  resolveGem(_: Gem, __: Readonly<Ctx>): MiddlewareTemplate<EnrichMiddleware, Gem> {
     const { bonus } = this;
     return {
       execute<T extends Gem>(s: T, o: Ctx, inner: Runnable<T, Ctx, Res>): Res {
@@ -132,36 +132,14 @@ class BlockMiddleware extends MiddlewareCommand<object, Ctx, Res, [Rock, Gem]> {
     super();
   }
 
-  resolveRock(_: Rock, __: Readonly<Ctx>): MiddlewareTemplate<BlockMiddleware, any[], Rock> {
+  resolveRock(_: Rock, __: Readonly<Ctx>): MiddlewareTemplate<BlockMiddleware, Rock> {
     const { fixed } = this;
     return { execute: () => fixed };
   }
 
-  resolveGem(_: Gem, __: Readonly<Ctx>): MiddlewareTemplate<BlockMiddleware, any[], Gem> {
+  resolveGem(_: Gem, __: Readonly<Ctx>): MiddlewareTemplate<BlockMiddleware, Gem> {
     const { fixed } = this;
     return { execute: () => fixed };
-  }
-}
-
-// ─────────────────────────────────────────────────────────────────
-// TagCommand — plain Command used as a hook inside MW templates (§MT2, §MT5)
-// ─────────────────────────────────────────────────────────────────
-
-interface Tag {
-  label: string;
-}
-
-class TagCommand extends Command<object, Ctx, Tag, [Rock, Gem]> {
-  readonly commandName = "tag" as const;
-  resolveRock(_: Rock, __: Readonly<Ctx>): Template<TagCommand, [], Rock> {
-    return {
-      execute: (s: Rock, o: Ctx): Tag => ({ label: `rock:${s.weight * o.factor}` }),
-    };
-  }
-  resolveGem(_: Gem, __: Readonly<Ctx>): Template<TagCommand, [], Gem> {
-    return {
-      execute: (s: Gem, o: Ctx): Tag => ({ label: `gem:${s.value * o.factor}` }),
-    };
   }
 }
 
@@ -371,12 +349,12 @@ describe("§M9 Domain base class middleware composition", () => {
 // With `inner: Runnable<T>`, a single full-union Strategy can be returned from any
 // subject-specific resolver — `Runnable<Rock|Gem>` satisfies `Runnable<T=Rock>` via
 // contravariance. The "non-param" aspect here is that there is no SU type parameter;
-// one Strategy implements MiddlewareTemplate<Cmd, [], Rock | Gem> and serves both resolvers.
+// one Strategy implements MiddlewareTemplate<Cmd, Rock | Gem> and serves both resolvers.
 // ═══════════════════════════════════════════════════════════════════
 
-// Single Strategy implements MiddlewareTemplate<ScaleMwCommand, [], Rock | Gem> —
+// Single Strategy implements MiddlewareTemplate<ScaleMwCommand, Rock | Gem> —
 // execute logic is subject-agnostic (scale the factor, forward subject unchanged).
-class ScaleMwStrategy implements MiddlewareTemplate<ScaleMwCommand, [], Rock | Gem> {
+class ScaleMwStrategy implements MiddlewareTemplate<ScaleMwCommand, Rock | Gem> {
   constructor(private readonly scale: number) {}
   execute<T extends Rock | Gem>(subject: T, object: Ctx, inner: Runnable<T, Ctx, Res>): Res {
     return inner.run(subject, { factor: object.factor * this.scale });
@@ -388,10 +366,10 @@ class ScaleMwCommand extends MiddlewareCommand<object, Ctx, Res, [Rock, Gem]> {
   constructor(private readonly scale: number) {
     super();
   }
-  resolveRock(_: Rock, __: Readonly<Ctx>): MiddlewareTemplate<ScaleMwCommand, any[], Rock> {
+  resolveRock(_: Rock, __: Readonly<Ctx>): MiddlewareTemplate<ScaleMwCommand, Rock> {
     return new ScaleMwStrategy(this.scale);
   }
-  resolveGem(_: Gem, __: Readonly<Ctx>): MiddlewareTemplate<ScaleMwCommand, any[], Gem> {
+  resolveGem(_: Gem, __: Readonly<Ctx>): MiddlewareTemplate<ScaleMwCommand, Gem> {
     return new ScaleMwStrategy(this.scale);
   }
 }
@@ -411,58 +389,6 @@ describe("§MT3 non-param MW template, no hooks, abstract execute — Strategy",
 });
 
 // ═══════════════════════════════════════════════════════════════════
-// §MT2 · NON-PARAM MIDDLEWARE TEMPLATE — HOOK(S), CONCRETE EXECUTE
-// Matrix: MT2 — Non-param, hook(s), concrete execute
-// ═══════════════════════════════════════════════════════════════════
-
-// Single template implements MiddlewareTemplate<TaggedMwCommand, [TagCommand], Rock | Gem> —
-// hook invocation and forwarding are subject-agnostic; both resolvers share one instance.
-class TaggedMwTemplate implements MiddlewareTemplate<TaggedMwCommand, [TagCommand], Rock | Gem> {
-  tag: TagCommand;
-  readonly tagLog: Tag[] = [];
-  constructor(tag: TagCommand) {
-    this.tag = tag;
-  }
-  execute<T extends Rock | Gem>(subject: T, object: Ctx, inner: Runnable<T, Ctx, Res>): Res {
-    const tagged = this.tag.run(subject, object);
-    this.tagLog.push(tagged);
-    return inner.run(subject, object);
-  }
-}
-
-class TaggedMwCommand extends MiddlewareCommand<object, Ctx, Res, [Rock, Gem]> {
-  readonly commandName = "taggedMw" as const;
-  readonly template: TaggedMwTemplate;
-  constructor(tagCmd: TagCommand) {
-    super();
-    this.template = new TaggedMwTemplate(tagCmd);
-  }
-  resolveRock(_: Rock, __: Readonly<Ctx>): MiddlewareTemplate<TaggedMwCommand, any[], Rock> {
-    return this.template;
-  }
-  resolveGem(_: Gem, __: Readonly<Ctx>): MiddlewareTemplate<TaggedMwCommand, any[], Gem> {
-    return this.template;
-  }
-}
-
-describe("§MT2 non-param MW template, hooks, concrete execute", () => {
-  it("single MW template with Command hook invokes hook inside 3-arg execute", () => {
-    const tagCmd = new TagCommand();
-    const mw = new TaggedMwCommand(tagCmd);
-
-    class Cmd extends MeasureCommand {
-      override get middleware() {
-        return [mw];
-      }
-    }
-
-    strictEqual(new Cmd().run(new Rock(5), { factor: 2 }), 10); // Rock(5) * factor(2) = 10
-    strictEqual(mw.template.tagLog.length, 1);
-    strictEqual(mw.template.tagLog[0].label, "rock:10");
-  });
-});
-
-// ═══════════════════════════════════════════════════════════════════
 // §MT6 · PARAM MIDDLEWARE TEMPLATE — NO HOOKS, ABSTRACT EXECUTE
 // Matrix: MT6 — Param, no hooks, abstract execute (→ Strategy)
 // ═══════════════════════════════════════════════════════════════════
@@ -471,7 +397,6 @@ describe("§MT2 non-param MW template, hooks, concrete execute", () => {
 // to avoid a forward reference in the constraint position.
 abstract class ParamAbsMwTemplate<SU extends Rock | Gem> implements MiddlewareTemplate<
   ParamAbsMwCommand,
-  [],
   SU
 > {
   abstract execute<T extends SU>(subject: T, object: Ctx, inner: Runnable<T, Ctx, Res>): Res;
@@ -497,10 +422,10 @@ class ParamAbsMwCommand extends MiddlewareCommand<object, Ctx, Res, [Rock, Gem]>
   constructor(private readonly scale: number) {
     super();
   }
-  resolveRock(_: Rock, __: Readonly<Ctx>): MiddlewareTemplate<ParamAbsMwCommand, any[], Rock> {
+  resolveRock(_: Rock, __: Readonly<Ctx>): MiddlewareTemplate<ParamAbsMwCommand, Rock> {
     return new RockOnlyScaleStrategy(this.scale);
   }
-  resolveGem(_: Gem, __: Readonly<Ctx>): MiddlewareTemplate<ParamAbsMwCommand, any[], Gem> {
+  resolveGem(_: Gem, __: Readonly<Ctx>): MiddlewareTemplate<ParamAbsMwCommand, Gem> {
     return new GemPassThroughStrategy();
   }
 }
@@ -516,65 +441,5 @@ describe("§MT6 param MW template, no hooks, abstract execute — Strategy", () 
     strictEqual(new Cmd().run(new Rock(5), { factor: 2 }), 40);
     // Gem(3), factor=2, pass-through: 3*2=6
     strictEqual(new Cmd().run(new Gem(3), { factor: 2 }), 6);
-  });
-});
-
-// ═══════════════════════════════════════════════════════════════════
-// §MT5 · PARAM MIDDLEWARE TEMPLATE — HOOK(S), CONCRETE EXECUTE
-// Matrix: MT5 — Param, hook(s), concrete execute
-// ═══════════════════════════════════════════════════════════════════
-
-class ParamTaggedMwTemplate<SU extends Rock | Gem> implements MiddlewareTemplate<
-  ParamTaggedMwCommand,
-  [TagCommand],
-  SU
-> {
-  tag: TagCommand;
-  readonly tagLog: Tag[] = [];
-  constructor(tag: TagCommand) {
-    this.tag = tag;
-  }
-  execute<T extends SU>(subject: T, object: Ctx, inner: Runnable<T, Ctx, Res>): Res {
-    const tagged = this.tag.run(subject, object);
-    this.tagLog.push(tagged);
-    return inner.run(subject, object);
-  }
-}
-
-class ParamTaggedMwCommand extends MiddlewareCommand<object, Ctx, Res, [Rock, Gem]> {
-  readonly commandName = "paramTaggedMw" as const;
-  readonly rockTemplate: ParamTaggedMwTemplate<Rock>;
-  readonly gemTemplate: ParamTaggedMwTemplate<Gem>;
-  constructor(tagCmd: TagCommand) {
-    super();
-    this.rockTemplate = new ParamTaggedMwTemplate<Rock>(tagCmd);
-    this.gemTemplate = new ParamTaggedMwTemplate<Gem>(tagCmd);
-  }
-  resolveRock(_: Rock, __: Readonly<Ctx>): MiddlewareTemplate<ParamTaggedMwCommand, any[], Rock> {
-    return this.rockTemplate;
-  }
-  resolveGem(_: Gem, __: Readonly<Ctx>): MiddlewareTemplate<ParamTaggedMwCommand, any[], Gem> {
-    return this.gemTemplate;
-  }
-}
-
-describe("§MT5 param MW template, hooks, concrete execute", () => {
-  it("parameterized MW templates with Command hook invoke hook per subject type", () => {
-    const tagCmd = new TagCommand();
-    const mw = new ParamTaggedMwCommand(tagCmd);
-
-    class Cmd extends MeasureCommand {
-      override get middleware() {
-        return [mw];
-      }
-    }
-
-    strictEqual(new Cmd().run(new Rock(5), { factor: 2 }), 10);
-    strictEqual(mw.rockTemplate.tagLog.length, 1);
-    strictEqual(mw.rockTemplate.tagLog[0].label, "rock:10");
-
-    strictEqual(new Cmd().run(new Gem(4), { factor: 3 }), 12);
-    strictEqual(mw.gemTemplate.tagLog.length, 1);
-    strictEqual(mw.gemTemplate.tagLog[0].label, "gem:12");
   });
 });

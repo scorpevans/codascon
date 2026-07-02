@@ -134,7 +134,7 @@ class AuthzMiddleware extends MiddlewareCommand<
   resolvePublicEndpoint(
     _s: PublicEndpoint,
     _req: Readonly<ApiRequest>,
-  ): MiddlewareTemplate<AuthzMiddleware, [], PublicEndpoint> {
+  ): MiddlewareTemplate<AuthzMiddleware, PublicEndpoint> {
     return {
       execute<T extends PublicEndpoint>(
         s: T,
@@ -150,7 +150,7 @@ class AuthzMiddleware extends MiddlewareCommand<
   resolveProtectedEndpoint(
     _s: ProtectedEndpoint,
     _req: Readonly<ApiRequest>,
-  ): MiddlewareTemplate<AuthzMiddleware, [], ProtectedEndpoint> {
+  ): MiddlewareTemplate<AuthzMiddleware, ProtectedEndpoint> {
     return {
       execute<T extends ProtectedEndpoint>(
         s: T,
@@ -170,7 +170,7 @@ class AuthzMiddleware extends MiddlewareCommand<
   resolveAdminEndpoint(
     _s: AdminEndpoint,
     _req: Readonly<ApiRequest>,
-  ): MiddlewareTemplate<AuthzMiddleware, [], AdminEndpoint> {
+  ): MiddlewareTemplate<AuthzMiddleware, AdminEndpoint> {
     return {
       execute<T extends AdminEndpoint>(
         s: T,
@@ -207,7 +207,7 @@ class HandleRequestCommand extends Command<
   resolvePublicEndpoint(
     s: PublicEndpoint,
     _req: Readonly<ApiRequest>,
-  ): Template<HandleRequestCommand, [], PublicEndpoint> {
+  ): Template<HandleRequestCommand, PublicEndpoint> {
     return {
       execute: (_s: PublicEndpoint, _req: ApiRequest): ApiResponse => ({
         status: 200,
@@ -219,7 +219,7 @@ class HandleRequestCommand extends Command<
   resolveProtectedEndpoint(
     s: ProtectedEndpoint,
     _req: Readonly<ApiRequest>,
-  ): Template<HandleRequestCommand, [], ProtectedEndpoint> {
+  ): Template<HandleRequestCommand, ProtectedEndpoint> {
     return {
       execute: (_s: ProtectedEndpoint, req: ApiRequest): ApiResponse => ({
         status: 200,
@@ -231,7 +231,7 @@ class HandleRequestCommand extends Command<
   resolveAdminEndpoint(
     s: AdminEndpoint,
     _req: Readonly<ApiRequest>,
-  ): Template<HandleRequestCommand, [], AdminEndpoint> {
+  ): Template<HandleRequestCommand, AdminEndpoint> {
     return {
       execute: (_s: AdminEndpoint, req: ApiRequest): ApiResponse => ({
         status: 200,

@@ -36,12 +36,11 @@
  *   of every Command it is registered in (coverage, not equality).
  *
  * - **Template**: The strategy interface/abstract class. Declares which
- *   Command it serves, its hook dependencies (other Commands invoked during
- *   execution), and optionally narrows the subject union. Contains zero or
- *   more Strategies.
+ *   Command it serves and optionally narrows the subject union. Contains
+ *   zero or more Strategies.
  *
  * - **Strategy**: A concrete extension of a Template. May further narrow the
- *   subject union (for parameterized Templates) and override hook bindings.
+ *   subject union (for parameterized Templates).
  *
  * ## Resolver Reference Format
  *
@@ -109,27 +108,20 @@
  *    effective `subjectSubset`. Only meaningful when the Template's
  *    `isParameterized` is `true`; ignored otherwise.
  *
- * 7. **Strategy commandHooks**: Keys must be a subset of the parent Template's
- *    `commandHooks` keys. Strategies only override or instantiate hooks
- *    declared by their Template — they do not introduce new hooks.
- *
- * 8. **Template commandHooks values**: Must reference entries in `commands`
- *    or `middleware`.
- *
- * 9. **Template abstractness**: All Templates generate as abstract classes.
+ * 7. **Template abstractness**: All Templates generate as abstract classes.
  *    Dispatch must not reference Templates directly — only Strategy names
  *    (from a Template's `strategies` map) are valid dispatch targets.
  *
- * 10. **Middleware reference validity**: Every entry in a Command's
- *     `middleware` list must reference a key in the top-level `middleware`
- *     map.
+ * 8. **Middleware reference validity**: Every entry in a Command's
+ *    `middleware` list must reference a key in the top-level `middleware`
+ *    map.
  *
- * 11. **Middleware coverage**: Each middleware in a Command's `middleware`
- *     list must have a subject union that is a superset of (or equal to)
- *     the Command's subject union. A middleware covering fewer Subjects than
- *     the Command would leave some Subjects unintercepted.
+ * 9. **Middleware coverage**: Each middleware in a Command's `middleware`
+ *    list must have a subject union that is a superset of (or equal to)
+ *    the Command's subject union. A middleware covering fewer Subjects than
+ *    the Command would leave some Subjects unintercepted.
  *
- * 12. **defaultResolver strategy validity**: When `defaultResolver` is
+ * 10. **defaultResolver strategy validity**: When `defaultResolver` is
  *     present, every candidate (a scalar is a one-element list) must name a
  *     Strategy that exists within the Command's templates. Each candidate's
  *     effective `subjectSubset` — the Strategy's own `subjectSubset` if
@@ -146,19 +138,13 @@
  *   Command's resolver method implementation.
  *
  * - **Constructor wiring / DI**: How Commands, Templates, and Strategies
- *   receive their dependencies. Hooks may be injected via constructor,
- *   instantiated internally, or inherited from the Template.
+ *   receive their dependencies.
  *
  * - **Execute body**: Codegen emits a concrete `execute` stub on every
  *   Template (abstract or concrete). Strategies do not get an `execute`
  *   scaffold — they inherit it from the Template. Whether the client
  *   implements the body on the Template, overrides it in a Strategy, or
  *   delegates to a protected abstract method is entirely their choice.
- *
- * - **Hook instantiation**: Whether a hook is abstract on the Template
- *   (Strategy must instantiate) or concrete (shared across Strategies).
- *   Both are valid; the schema declares the hook dependency, not its
- *   lifecycle.
  *
  * - **Middleware instantiation**: How MiddlewareCommand instances are created
  *   and passed to the `override get middleware()` getter is a client detail.
@@ -216,16 +202,12 @@
  *     templates:
  *       AccessTemplate:
  *         isParameterized: true
- *         commandHooks:
- *           audit: AuditCommand
  *         subjectSubset: [Student, Professor]
  *         strategies:
  *           DepartmentMatch:
  *             subjectSubset: [Student]
  *           ClearanceGated:
  *             subjectSubset: [Professor]
- *             commandHooks:
- *               audit: StrictAuditCommand
  *       GrantAccess:
  *         isParameterized: false
  *         strategies:
@@ -241,9 +223,6 @@ export type DomainTypeRef = string;
 
 /** Key in `domainTypes` that must have `resolverName` (a Subject). */
 export type SubjectRef = string;
-
-/** Key in `commands` or `middleware`. */
-export type CommandRef = string;
 
 /** Unqualified reference to a Template: `"TemplateName"`. */
 export type TemplateRef = string;
@@ -286,9 +265,7 @@ export type DomainType = {
  * Template or Strategy each resolver method resolves to.
  *
  * @property commandName    — The string literal used as the Command's
- *                            `commandName` property. Also used as the key
- *                            in `CommandHooks<H>` when this Command is a
- *                            hook on a Template.
+ *                            `commandName` property.
  *
  * @property baseType       — The `B` generic parameter. All Subjects (the
  *                            `resolvers` keys and `defaultSubjects`) must extend
@@ -373,8 +350,8 @@ export type DomainType = {
  *
  * @property templates      — All Templates (strategy implementations) for
  *                            this Command, keyed by class name. Each Template
- *                            declares its subject narrowing, hooks, and
- *                            nested Strategies. The Template's parent Command
+ *                            declares its subject narrowing and nested
+ *                            Strategies. The Template's parent Command
  *                            is implicit from this nesting — no explicit
  *                            `commandRef` is needed.
  *
@@ -408,14 +385,14 @@ export type Command = {
 /*
  * The strategy interface / abstract class.
  *
- * Maps to an abstract class implementing `Template<C, H, SU>` in the framework.
+ * Maps to an abstract class implementing `Template<C, SU>` in the framework.
  * All Templates generate as abstract classes, regardless of whether `strategies`
  * is empty or non-empty. Dispatch must reference Strategy names only — Templates
  * themselves are never valid dispatch targets.
  *
  * The parent Command is implicit from nesting — Templates are defined
  * within the `templates` map of their owning Command. The `C` generic
- * parameter in `Template<C, H, SU>` is derived from this parent.
+ * parameter in `Template<C, SU>` is derived from this parent.
  *
  * @property isParameterized — Whether the Template's SU is a type
  *                             parameter that Strategies instantiate.
@@ -423,7 +400,7 @@ export type Command = {
  *   When `true`, the Template class is generic over SU:
  *   ```ts
  *   abstract class AccessTemplate<SU extends CommandSubjectUnion<AccessCmd>>
- *     implements Template<AccessCmd, [AuditCmd], SU> { ... }
+ *     implements Template<AccessCmd, SU> { ... }
  *   ```
  *   Strategies extend it with a concrete SU:
  *   ```ts
@@ -433,29 +410,6 @@ export type Command = {
  *   When `false`, the Template's SU is fixed (either the full Command
  *   subject union or the declared `subjectSubset`). Strategy
  *   `subjectSubset` is ignored in this case.
- *
- * @property commandHooks   — Other Commands (or MiddlewareCommands) that the
- *                            Template's `execute` method may invoke during
- *                            execution. Keys are the property names on the
- *                            Template class (derived from the hook Command's
- *                            `commandName`). Values reference entries in
- *                            `commands` or `middleware`.
- *
- *                            In the framework, these become the `H` parameter
- *                            on `Template<C, H, SU>` and are enforced
- *                            structurally via `CommandHooks<H>`.
- *
- *                            Hooks can be:
- *                            - Concrete on the Template (shared across
- *                              all Strategies)
- *                            - Abstract on the Template (each Strategy
- *                              provides its own instance)
- *                            - Overridden by a Strategy
- *                            - Injected via constructor during resolution
- *
- *                            The `H` parameter should be provided (concrete),
- *                            not parameterized. Hooks are part of the
- *                            Template's contract, not chosen by Strategies.
  *
  * @property subjectSubset  — Optional narrowing of the parent Command's
  *                            subject union. When provided, must be a subset
@@ -471,12 +425,9 @@ export type Command = {
  *                            this map is empty or non-empty. Only Strategy names
  *                            (from this map) may appear as dispatch targets.
  */
-/** A Template entry — declares `isParameterized`, hook dependencies, subject narrowing, and strategies. */
+/** A Template entry — declares `isParameterized`, subject narrowing, and strategies. */
 export type Template = {
   isParameterized: boolean;
-  commandHooks?: {
-    [propertyName: string]: CommandRef;
-  };
   subjectSubset?: SubjectRef[];
   strategies: {
     [key: string]: Strategy;
@@ -508,24 +459,10 @@ export type Template = {
  *                            ```
  *
  *                            Ignored when `isParameterized` is `false`.
- *
- * @property commandHooks   — Hook overrides. Keys must be a subset of the
- *                            parent Template's `commandHooks` keys —
- *                            Strategies do not introduce new hooks. Values
- *                            reference entries in `commands` or `middleware`.
- *
- *                            Use this when the Strategy needs a different
- *                            concrete Command for a hook than what the
- *                            Template provides (or when the Template
- *                            declares the hook as abstract and the Strategy
- *                            must supply it).
  */
-/** A Strategy entry — concrete extension of a Template, optionally narrowing subject subset or overriding hooks. */
+/** A Strategy entry — concrete extension of a Template, optionally narrowing subject subset. */
 export type Strategy = {
   subjectSubset?: SubjectRef[];
-  commandHooks?: {
-    [key: string]: CommandRef;
-  };
 };
 
 // ─── Root Schema ─────────────────────────────────────────────────

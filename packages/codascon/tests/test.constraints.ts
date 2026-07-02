@@ -79,7 +79,7 @@ interface GroomResult {
 class FeedCommand extends Command<Person, { time: string }, FeedResult, [Dog, Cat, Bird]> {
   readonly commandName = "feed" as const;
 
-  resolveDog(dog: Dog, obj: Readonly<{ time: string }>): Template<FeedCommand, any[], Dog> {
+  resolveDog(dog: Dog, obj: Readonly<{ time: string }>): Template<FeedCommand, Dog> {
     return {
       execute: (subject: Dog, object: { time: string }): FeedResult => ({
         fed: true,
@@ -89,7 +89,7 @@ class FeedCommand extends Command<Person, { time: string }, FeedResult, [Dog, Ca
     };
   }
 
-  resolveCat(cat: Cat, obj: Readonly<{ time: string }>): Template<FeedCommand, any[], Cat> {
+  resolveCat(cat: Cat, obj: Readonly<{ time: string }>): Template<FeedCommand, Cat> {
     return {
       execute: (subject: Cat, object: { time: string }): FeedResult => ({
         fed: true,
@@ -99,7 +99,7 @@ class FeedCommand extends Command<Person, { time: string }, FeedResult, [Dog, Ca
     };
   }
 
-  resolveBird(bird: Bird, obj: Readonly<{ time: string }>): Template<FeedCommand, any[], Bird> {
+  resolveBird(bird: Bird, obj: Readonly<{ time: string }>): Template<FeedCommand, Bird> {
     return {
       execute: (subject: Bird, object: { time: string }): FeedResult => ({
         fed: bird.canFly,
@@ -113,7 +113,7 @@ class FeedCommand extends Command<Person, { time: string }, FeedResult, [Dog, Ca
 class GroomCommand extends Command<Person, Clinic, GroomResult, [Dog, Cat]> {
   readonly commandName = "groom" as const;
 
-  resolveDog(dog: Dog, clinic: Readonly<Clinic>): Template<GroomCommand, any[], Dog> {
+  resolveDog(dog: Dog, clinic: Readonly<Clinic>): Template<GroomCommand, Dog> {
     return {
       execute: (subject: Dog, object: Clinic): GroomResult => ({
         groomed: true,
@@ -123,7 +123,7 @@ class GroomCommand extends Command<Person, Clinic, GroomResult, [Dog, Cat]> {
     };
   }
 
-  resolveCat(cat: Cat, clinic: Readonly<Clinic>): Template<GroomCommand, any[], Cat> {
+  resolveCat(cat: Cat, clinic: Readonly<Clinic>): Template<GroomCommand, Cat> {
     return {
       execute: (subject: Cat, object: Clinic): GroomResult => ({
         groomed: cat.indoor,
@@ -216,11 +216,11 @@ type Res = number;
 class MeasureCommand extends Command<object, Ctx, Res, [Rock, Gem]> {
   readonly commandName = "measure" as const;
 
-  resolveRock(_r: Rock, _ctx: Readonly<Ctx>): Template<MeasureCommand, any[], Rock> {
+  resolveRock(_r: Rock, _ctx: Readonly<Ctx>): Template<MeasureCommand, Rock> {
     return { execute: (s, o) => s.weight * o.factor };
   }
 
-  resolveGem(_g: Gem, _ctx: Readonly<Ctx>): Template<MeasureCommand, any[], Gem> {
+  resolveGem(_g: Gem, _ctx: Readonly<Ctx>): Template<MeasureCommand, Gem> {
     return { execute: (s, o) => s.value * o.factor };
   }
 }
@@ -235,7 +235,7 @@ class TraceMiddleware extends MiddlewareCommand<object, Ctx, Res, [Rock, Gem]> {
     super();
   }
 
-  resolveRock(_: Rock, __: Readonly<Ctx>): MiddlewareTemplate<TraceMiddleware, any[], Rock> {
+  resolveRock(_: Rock, __: Readonly<Ctx>): MiddlewareTemplate<TraceMiddleware, Rock> {
     const { label, log } = this;
     return {
       execute<T extends Rock>(s: T, o: Ctx, inner: Runnable<T, Ctx, Res>): Res {
@@ -247,7 +247,7 @@ class TraceMiddleware extends MiddlewareCommand<object, Ctx, Res, [Rock, Gem]> {
     };
   }
 
-  resolveGem(_: Gem, __: Readonly<Ctx>): MiddlewareTemplate<TraceMiddleware, any[], Gem> {
+  resolveGem(_: Gem, __: Readonly<Ctx>): MiddlewareTemplate<TraceMiddleware, Gem> {
     const { label, log } = this;
     return {
       execute<T extends Gem>(s: T, o: Ctx, inner: Runnable<T, Ctx, Res>): Res {
@@ -303,7 +303,7 @@ type _T10 = Expect<Equal<CommandReturn<GroomCommand>, GroomResult>>;
 // CommandReturn works with async
 type _T11 = Expect<Equal<CommandReturn<AsyncFeedCommand>, Promise<FeedResult>>>;
 
-// Template with default hooks resolves cleanly
+// Template resolves to its execute contract
 type SimpleTemplate = Template<FeedCommand>;
 type _T12 = Expect<
   Equal<
@@ -331,15 +331,14 @@ type _T13_notAny = Expect<Equal<IsAny<CommandSubjectUnion<FeedCommand>>, false>>
 type _T14_notAny = Expect<Equal<IsAny<CommandSubjectUnion<GroomCommand>>, false>>;
 
 // CommandName returns an error string (not never) for non-literal commandName —
-// so hook properties keyed by a non-literal name surface an error rather than
-// silently disappearing from the Template's implements check.
+// so a non-literal name surfaces a descriptive error rather than silently widening.
 abstract class _WidenedCmd extends Command<object, { time: string }, FeedResult, []> {
   commandName: string = "widened";
 }
 type _T15 = Expect<
   Equal<
     CommandName<_WidenedCmd>,
-    "commandName must be a literal. Fix: readonly commandName = 'myHook' as const"
+    "commandName must be a literal. Fix: readonly commandName = 'myCommand' as const"
   >
 >;
 // Plain objects (no _commandBrand) are rejected entirely — returns never
@@ -429,47 +428,6 @@ describe("§11 type-level assertions", () => {
 
     // @ts-expect-error — Bird also not in the union
     dogOnly.run(new Bird("Tweety", true), "hello");
-  };
-}
-
-// ── 14c. Template missing hook dependency ────────────────────────
-
-{
-  // @ts-expect-error — IncompleteHookTemplate is missing `log` property
-  // required by CommandHooks<[LogCommand]>
-  class IncompleteHookTemplate implements Template<FeedCommand, [LogCommand]> {
-    execute(subject: Dog | Cat | Bird, object: { time: string }): FeedResult {
-      return { fed: false, food: "none", amount: 0 };
-    }
-  }
-}
-
-// ── 14d. Hook command that doesn't visit the subject union ───────
-//
-//   CommandHooks<H, SU> checks that each hook Command declares resolver methods
-//   for every Subject in SU (via `SubjectResolverName<SU>` key presence).
-//   This is a simple structural extends check — no `infer` involved —
-//   so TypeScript evaluates it concretely even inside mapped type bodies.
-//
-//   Enforcement happens at TWO sites:
-//     1. `implements` site — if the hook is missing a resolver method for any Subject
-//        in SU, the hook property resolves to `never` (proven in the `it` block)
-//     2. Invocation site — calling hook.run(subject) with the wrong subject is
-//        also rejected by the hook Command's own this-constraint (proven below)
-//
-//   The compile-time proof below verifies enforcement at the invocation site.
-
-{
-  class CatOnlyCommand extends Command<Person, string, string, [Cat]> {
-    readonly commandName = "catOnly" as const;
-    resolveCat() {
-      return { execute: (s: Cat, o: string): string => "cat" };
-    }
-  }
-  const catOnly = new CatOnlyCommand();
-  const _14d = () => {
-    // @ts-expect-error — Dog is not assignable to Cat (CatOnlyCommand's subject union)
-    catOnly.run(new Dog("Rex", "Lab"), "data");
   };
 }
 
@@ -580,79 +538,6 @@ describe("§11 type-level assertions", () => {
   };
 }
 
-// ── §14l proof — regression guard for CommandHooks with free SU ─────────────────────────────────
-//
-// Abstract parameterized template with hook declared at the abstract level (free SU).
-// If CommandHooks is changed back to a conditional type, this class produces TS2416 at
-// `readonly log = new LogCommand()` and breaks the build — making the regression visible.
-// LogCommand covers all of FeedCommand's subjects [Dog, Cat, Bird], so the intersection
-// `LogCommand & { resolveDog:any; resolveCat:any; resolveBird:any }` is satisfied.
-abstract class FeedTemplateWithHook<
-  SU extends CommandSubjectUnion<FeedCommand>,
-> implements Template<FeedCommand, [LogCommand], SU> {
-  readonly log = new LogCommand();
-  abstract execute(subject: SU, object: { time: string }): FeedResult;
-}
-
-class DogFeedWithHook
-  extends FeedTemplateWithHook<Dog>
-  implements Template<FeedCommand, [LogCommand], Dog>
-{
-  execute(subject: Dog, object: { time: string }): FeedResult {
-    this.log.run(subject, { action: "feed" });
-    return { fed: true, food: "kibble", amount: 1 };
-  }
-}
-
-// ── §14n proof — regression guard for CommandHooks with defaultResolver + free SU ──────────────────
-//
-// A hook Command that declares `defaultResolver` as a required property (not merely inheriting
-// the optional base-class field) bypasses the CommandHooks coverage check even when SU is free.
-// If the `Cmd extends { readonly defaultResolver: any }` conditional is removed from CommandHooks,
-// this class produces TS2416 at `readonly sparseLog = new SparseCoverageLogCommand()` and breaks
-// the build — making the regression visible.
-//
-// SparseCoverageLogCommand handles [Dog, Cat, Bird] but only declares resolveDog explicitly.
-// resolveCat and resolveBird fall through to defaultResolver at runtime.
-
-class SparseCoverageLogCommand extends Command<
-  Person,
-  { action: string },
-  LogEntry,
-  [Dog],
-  [Cat, Bird]
-> {
-  readonly commandName = "sparseCoverageLog" as const;
-  private readonly entry = {
-    execute: (s: Dog | Cat | Bird, o: { action: string }): LogEntry => ({
-      action: o.action,
-      subject: s.name,
-    }),
-  };
-  readonly defaultResolver = (subject: Cat | Bird, object: { action: string }) => this.entry;
-  resolveDog() {
-    return this.entry;
-  }
-  // resolveCat and resolveBird intentionally absent — defaultResolver handles them
-}
-
-abstract class FeedTemplateWithSparseHook<
-  SU extends CommandSubjectUnion<FeedCommand>,
-> implements Template<FeedCommand, [SparseCoverageLogCommand], SU> {
-  readonly sparseCoverageLog = new SparseCoverageLogCommand(); // no TS2416 — defaultResolver opt-out
-  abstract execute(subject: SU, object: { time: string }): FeedResult;
-}
-
-class DogFeedWithSparseHook
-  extends FeedTemplateWithSparseHook<Dog>
-  implements Template<FeedCommand, [SparseCoverageLogCommand], Dog>
-{
-  execute(subject: Dog, object: { time: string }): FeedResult {
-    this.sparseCoverageLog.run(subject, { action: "feed" });
-    return { fed: true, food: "kibble", amount: 1 };
-  }
-}
-
 describe("§14 compile-time constraint tests", () => {
   // All constraints are verified at compile time by tsc --build (which includes
   // core.test.ts via tsconfig.json include: ["src"]). Each @ts-expect-error
@@ -661,91 +546,6 @@ describe("§14 compile-time constraint tests", () => {
 
   it("14a: missing resolver method rejected at call site", () => void 0);
   it("14b: unsupported subject rejected at call site", () => void 0);
-  it("14c: template missing hook dependency (absent property) rejected at implements", () =>
-    void 0);
-
-  it("14d: hook-subject mismatch rejected at implements site", () => {
-    // CatOnlyCommand only visits Cat (declares only resolveCat, not resolveDog).
-    // Template<DogOnlyCommand, [CatOnlyCommand], Dog> requires the hook to cover
-    // Dog (SU = Dog). CommandHooks checks that CatOnlyCommand has `resolveDog` —
-    // it does not, so the hook property resolves to `never`. The @ts-expect-error
-    // below proves the framework rejects the miswired hook at the implements site.
-    class CatOnlyCommand extends Command<Person, string, string, [Cat]> {
-      readonly commandName = "catOnly" as const;
-      resolveCat() {
-        return { execute: (s: Cat, o: string): string => "cat" };
-      }
-    }
-
-    class MiswiredTemplate implements Template<DogOnlyCommand, [CatOnlyCommand], Dog> {
-      // @ts-expect-error — CatOnlyCommand doesn't handle Dog (no resolveDog),
-      // so CommandHooks resolves to { catOnly: "Error: hook Command does not declare resolver methods for all subjects in SU" }
-      catOnly: CatOnlyCommand;
-      constructor(c: CatOnlyCommand) {
-        this.catOnly = c;
-      }
-      execute(subject: Dog, object: string): number {
-        return subject.name.length;
-      }
-    }
-
-    class HookedDogCmd extends Command<Person, string, number, [Dog]> {
-      readonly commandName = "hookedDog" as const;
-      private catCmd: CatOnlyCommand;
-      constructor(c: CatOnlyCommand) {
-        super();
-        this.catCmd = c;
-      }
-      resolveDog() {
-        return new MiswiredTemplate(this.catCmd);
-      }
-    }
-
-    // Template works fine at runtime when it doesn't invoke the mismatched hook
-    const cmd = new HookedDogCmd(new CatOnlyCommand());
-    strictEqual(cmd.run(new Dog("Rex", "Lab"), "test"), 3);
-
-    // Multi-subject variant: hook covers Dog and Cat but not Bird.
-    // FeedCommand's full SU = Dog | Cat | Bird. CommandHooks checks for
-    // resolveDog, resolveCat, resolveBird — the hook is missing resolveBird,
-    // so the property resolves to the error string even though two of the
-    // three subjects are covered.
-    class DogCatHook extends Command<Person, { action: string }, LogEntry, [Dog, Cat]> {
-      readonly commandName = "dogCatHook" as const;
-      resolveDog() {
-        return {
-          execute: (s: Dog, o: { action: string }): LogEntry => ({
-            action: o.action,
-            subject: s.name,
-          }),
-        };
-      }
-      resolveCat() {
-        return {
-          execute: (s: Cat, o: { action: string }): LogEntry => ({
-            action: o.action,
-            subject: s.name,
-          }),
-        };
-      }
-      // resolveBird intentionally omitted
-    }
-
-    class MissingBirdHookTemplate implements Template<FeedCommand, [DogCatHook]> {
-      // @ts-expect-error — DogCatHook is missing resolveBird; CommandHooks resolves
-      // dogCatHook to "Error: hook Command does not declare resolver methods for all subjects in SU"
-      dogCatHook: DogCatHook;
-      constructor(h: DogCatHook) {
-        this.dogCatHook = h;
-      }
-      execute(subject: Dog | Cat | Bird, object: { time: string }): FeedResult {
-        return { fed: true, food: "seed", amount: 1 };
-      }
-    }
-
-    void MissingBirdHookTemplate;
-  });
-
   it("14e: non-literal resolverName — run() rejected at call site", () => void 0);
   it("14f: wrong return type from execute rejected at call site", () => void 0);
   it("14g: wrong object type in execute rejected at call site", () => void 0);
@@ -753,22 +553,22 @@ describe("§14 compile-time constraint tests", () => {
   it("14i: duplicate resolverName — conflicting handlers rejected", () => void 0);
 
   it("14j: resolver method returning wrong-SU template rejected at call site", () => {
-    // A resolver method declared to return Template<C, [], Dog> must return a Template
+    // A resolver method declared to return Template<C, Dog> must return a Template
     // whose execute accepts Dog. Returning a Cat-scoped Template is a compile error
     // because execute<T extends Cat> is incompatible with execute<T extends Dog>.
     class WrongSUCommand extends Command<{}, string, string, [Dog, Cat]> {
       readonly commandName = "wrongSU" as const;
-      resolveDog(d: Dog, o: string): Template<WrongSUCommand, [], Dog> {
+      resolveDog(d: Dog, o: string): Template<WrongSUCommand, Dog> {
         // @ts-expect-error — CatOnlyTemplate.execute<T extends Cat> is incompatible
-        // with Template<WrongSUCommand, [], Dog> which requires execute<T extends Dog>
+        // with Template<WrongSUCommand, Dog> which requires execute<T extends Dog>
         return new CatOnlyTemplate();
       }
-      resolveCat(c: Cat, o: string): Template<WrongSUCommand, [], Cat> {
+      resolveCat(c: Cat, o: string): Template<WrongSUCommand, Cat> {
         return new CatOnlyTemplate();
       }
     }
 
-    class CatOnlyTemplate implements Template<WrongSUCommand, [], Cat> {
+    class CatOnlyTemplate implements Template<WrongSUCommand, Cat> {
       execute(subject: Cat, object: string): string {
         return subject.name;
       }
@@ -776,79 +576,6 @@ describe("§14 compile-time constraint tests", () => {
 
     void WrongSUCommand;
   });
-
-  it("14k: non-literal commandName on hook — implements rejected (not silent)", () => {
-    // When a hook Command declares commandName as the wide `string` type,
-    // CommandName<Cmd> returns the WidenedCommandNameError string rather than `never`.
-    // The hook property is then keyed by the error string, not silently dropped —
-    // the Template's implements check fails with a readable compile error.
-    class NonLiteralNameHook extends Command<Person, string, string, [Dog]> {
-      readonly commandName: string = "log"; // non-literal — type is `string`, not `"log"`
-      resolveDog() {
-        return { execute: (s: Dog, o: string): string => "" };
-      }
-    }
-
-    // @ts-expect-error — commandName is non-literal; hook property is keyed by the
-    // WidenedCommandNameError string rather than "log", so this class is missing
-    // the required property and fails the implements check.
-    class BrokenHookTemplate implements Template<DogOnlyCommand, [NonLiteralNameHook], Dog> {
-      readonly log: NonLiteralNameHook = new NonLiteralNameHook();
-      execute(subject: Dog, object: string): number {
-        return subject.name.length;
-      }
-    }
-
-    void BrokenHookTemplate;
-  });
-
-  // ── §14l — proof class at module scope (compiled by tsc, no runtime logic needed) ──
-  //
-  // Abstract parameterized template with a hook and free SU.
-  // Previously, `CommandHooks<[LogCommand], SU>` was a deferred conditional when SU was
-  // free — `readonly log = new LogCommand()` produced TS2416 because TypeScript could not
-  // resolve `LogCommand extends { [K in SU["resolverName"]]: any } ? LogCommand : "Error"`.
-  // The intersection approach (`Cmd & { [K in SU["resolverName"] & string]: any }`) evaluates
-  // using SU's constraint and correctly accepts LogCommand. This class is the regression guard.
-  it("14l: hook on abstract parameterized template with free SU compiles", () => void 0);
-
-  it("14m: under-coverage hook on abstract parameterized template rejected at implements", () => {
-    // PartialHookCommand only handles [Cat] (no resolveDog, no resolveBird).
-    // When used as a hook for Template<FeedCommand, [PartialHookCommand], SU> where
-    // SU extends Dog|Cat|Bird, the intersection approach evaluates SU["resolverName"]
-    // using SU's constraint = "resolveDog"|"resolveCat"|"resolveBird".
-    // Required type: PartialHookCommand & { resolveDog:any; resolveCat:any; resolveBird:any }.
-    // PartialHookCommand lacks resolveDog and resolveBird → TS2416 on the hook property.
-    class PartialHookCommand extends Command<Person, string, string, [Cat]> {
-      readonly commandName = "partialHook" as const;
-      resolveCat() {
-        return { execute: (_s: Cat, _o: string): string => "cat" };
-      }
-    }
-
-    abstract class AbstractMiswiredTemplate<
-      SU extends CommandSubjectUnion<FeedCommand>,
-    > implements Template<FeedCommand, [PartialHookCommand], SU> {
-      // @ts-expect-error — PartialHookCommand covers only [Cat]; SU's constraint
-      // (Dog|Cat|Bird) requires resolveDog and resolveBird too. The intersection
-      // PartialHookCommand & { resolveDog:any; resolveCat:any; resolveBird:any }
-      // is not satisfied by PartialHookCommand → TS2416.
-      readonly partialHook = new PartialHookCommand();
-      abstract execute(subject: SU, object: { time: string }): FeedResult;
-    }
-
-    void AbstractMiswiredTemplate;
-  });
-
-  // ── §14n — proof classes at module scope (compiled by tsc, no runtime logic needed) ──
-  //
-  // Hook Command with required `defaultResolver` and partial explicit resolver coverage.
-  // If the `Cmd extends { readonly defaultResolver: any }` conditional is removed from
-  // CommandHooks, FeedTemplateWithSparseHook produces TS2416 at `sparseCoverageLog` and
-  // breaks the build. Optional `defaultResolver?` (base-class inherited) does NOT trigger
-  // the opt-out — only an explicitly required declaration does.
-  it("14n: hook with required defaultResolver bypasses coverage check in parameterized template", () =>
-    void 0);
 });
 
 // ═══════════════════════════════════════════════════════════════════
@@ -860,7 +587,7 @@ describe("§14 compile-time constraint tests", () => {
 {
   class IncompleteMiddleware extends MiddlewareCommand<object, Ctx, Res, [Rock, Gem]> {
     readonly commandName = "incomplete" as const;
-    resolveRock(_: Rock, __: Readonly<Ctx>): MiddlewareTemplate<IncompleteMiddleware, any[], Rock> {
+    resolveRock(_: Rock, __: Readonly<Ctx>): MiddlewareTemplate<IncompleteMiddleware, Rock> {
       return { execute: () => 0 };
     }
     // resolveGem intentionally omitted
@@ -879,14 +606,14 @@ describe("§14 compile-time constraint tests", () => {
 {
   class OtherCommand extends Command<object, Ctx, Res, [Rock]> {
     readonly commandName = "other" as const;
-    resolveRock(_: Rock, __: Readonly<Ctx>): Template<OtherCommand, any[], Rock> {
+    resolveRock(_: Rock, __: Readonly<Ctx>): Template<OtherCommand, Rock> {
       return { execute: (s, o) => s.weight * o.factor };
     }
   }
 
   class OtherMiddleware extends MiddlewareCommand<object, Ctx, Res, [Rock]> {
     readonly commandName = "otherMw" as const;
-    resolveRock(_: Rock, __: Readonly<Ctx>): MiddlewareTemplate<OtherMiddleware, any[], Rock> {
+    resolveRock(_: Rock, __: Readonly<Ctx>): MiddlewareTemplate<OtherMiddleware, Rock> {
       return { execute: (s, o) => s.weight * o.factor };
     }
   }
@@ -897,43 +624,6 @@ describe("§14 compile-time constraint tests", () => {
       return [new OtherMiddleware()];
     }
   }
-}
-
-// §MC3 — A MiddlewareTemplate whose hook Command does not cover all subjects in SU
-// produces the same TS2416 error as Template (§14d). CommandHooks uses an intersection
-// type that evaluates to an unsatisfiable shape when the hook is missing a resolver.
-{
-  class RockOnlyHook extends Command<object, Ctx, Res, [Rock]> {
-    readonly commandName = "rockOnlyHook" as const;
-    resolveRock(_: Rock, __: Readonly<Ctx>): Template<RockOnlyHook, [], Rock> {
-      return { execute: (s, o) => s.weight * o.factor };
-    }
-    // resolveGem intentionally absent
-  }
-
-  class MeasureMwCmd extends MiddlewareCommand<object, Ctx, Res, [Rock, Gem]> {
-    readonly commandName = "measureMw" as const;
-    resolveRock(_: Rock, __: Readonly<Ctx>): MiddlewareTemplate<MeasureMwCmd, any[], Rock> {
-      return { execute: (s, o, inner) => inner.run(s, o) };
-    }
-    resolveGem(_: Gem, __: Readonly<Ctx>): MiddlewareTemplate<MeasureMwCmd, any[], Gem> {
-      return { execute: (s, o, inner) => inner.run(s, o) };
-    }
-  }
-
-  class MiswiredMwTemplate implements MiddlewareTemplate<MeasureMwCmd, [RockOnlyHook], Rock | Gem> {
-    // @ts-expect-error — RockOnlyHook lacks resolveGem; CommandHooks resolves
-    // rockOnlyHook to the error string rather than RockOnlyHook
-    rockOnlyHook: RockOnlyHook;
-    constructor(h: RockOnlyHook) {
-      this.rockOnlyHook = h;
-    }
-    execute<T extends Rock | Gem>(subject: T, object: Ctx, inner: Runnable<T, Ctx, Res>): Res {
-      return inner.run(subject, object);
-    }
-  }
-
-  void MiswiredMwTemplate;
 }
 
 // §MC4 — A MiddlewareCommand resolver returning wrong-SU MiddlewareTemplate is rejected.
@@ -950,10 +640,10 @@ describe("§14 compile-time constraint tests", () => {
 
   class WrongSUMwCmd extends MiddlewareCommand<object, Ctx, Res, [Rock, Gem]> {
     readonly commandName = "wrongSUMw" as const;
-    resolveRock(_: Rock, __: Readonly<Ctx>): MiddlewareTemplate<WrongSUMwCmd, [], Rock> {
+    resolveRock(_: Rock, __: Readonly<Ctx>): MiddlewareTemplate<WrongSUMwCmd, Rock> {
       return new RockOnlyMwTemplate();
     }
-    resolveGem(_: Gem, __: Readonly<Ctx>): MiddlewareTemplate<WrongSUMwCmd, [], Gem> {
+    resolveGem(_: Gem, __: Readonly<Ctx>): MiddlewareTemplate<WrongSUMwCmd, Gem> {
       // @ts-expect-error — RockOnlyMwTemplate.execute<T extends Rock> is incompatible
       // with MiddlewareTemplate<..., Gem> which requires execute<T extends Gem>
       return new RockOnlyMwTemplate();
@@ -969,14 +659,14 @@ describe("§14 compile-time constraint tests", () => {
 // the Runnable<Rock|Gem> produced by a full-union execute would no longer satisfy the
 // narrow Runnable<T=Rock> required by the resolver, causing this assignment to fail.
 {
-  class FullUnionMwTemplate implements MiddlewareTemplate<TraceMiddleware, [], Rock | Gem> {
+  class FullUnionMwTemplate implements MiddlewareTemplate<TraceMiddleware, Rock | Gem> {
     execute<T extends Rock | Gem>(s: T, o: Ctx, inner: Runnable<T, Ctx, Res>): Res {
       return inner.run(s, o);
     }
   }
   const t = new FullUnionMwTemplate();
-  const _narrow: MiddlewareTemplate<TraceMiddleware, [], Rock> = t; // must compile
-  const _wide: MiddlewareTemplate<TraceMiddleware, [], Rock | Gem> = t; // must compile
+  const _narrow: MiddlewareTemplate<TraceMiddleware, Rock> = t; // must compile
+  const _wide: MiddlewareTemplate<TraceMiddleware, Rock | Gem> = t; // must compile
   void _narrow;
   void _wide;
 }
@@ -986,13 +676,13 @@ describe("§14 compile-time constraint tests", () => {
 {
   class PartedMw extends MiddlewareCommand<object, Ctx, Res, [Rock], [Gem]> {
     readonly commandName = "partedMw" as const;
-    resolveRock(_: Rock, __: Readonly<Ctx>): MiddlewareTemplate<PartedMw, any[], Rock> {
+    resolveRock(_: Rock, __: Readonly<Ctx>): MiddlewareTemplate<PartedMw, Rock> {
       return { execute: (s, o, inner) => inner.run(s, o) };
     }
     override readonly defaultResolver: (
       subject: Gem,
       object: Ctx,
-    ) => MiddlewareTemplate<PartedMw, any[], Gem> = (subject, object) => ({
+    ) => MiddlewareTemplate<PartedMw, Gem> = (subject, object) => ({
       execute: (s, o, inner) => inner.run(s, o),
     });
   }
@@ -1010,7 +700,7 @@ describe("§14 compile-time constraint tests", () => {
 {
   class UncoveredMw extends MiddlewareCommand<object, Ctx, Res, [Rock, Gem]> {
     readonly commandName = "uncoveredMw" as const;
-    resolveRock(_: Rock, __: Readonly<Ctx>): MiddlewareTemplate<UncoveredMw, any[], Rock> {
+    resolveRock(_: Rock, __: Readonly<Ctx>): MiddlewareTemplate<UncoveredMw, Rock> {
       return { execute: (s, o, inner) => inner.run(s, o) };
     }
     // resolveGem omitted; BDS = [] so there is no defaultResolver able to cover Gem
@@ -1029,8 +719,6 @@ describe("§MC middleware compile-time constraints", () => {
   it("MC1b: complete MiddlewareCommand run() is still uncallable — MiddlewareTemplate (3-arg) incompatible with CommandSubjectStrategies (2-arg) this-constraint", () =>
     void 0);
   it("MC2: MiddlewareCommand for wrong Command type rejected in middleware array", () => void 0);
-  it("MC3: MiddlewareTemplate hook-subject mismatch rejected at implements site (TS2416)", () =>
-    void 0);
   it("MC4: MiddlewareCommand resolver returning wrong-SU MiddlewareTemplate rejected at return site", () =>
     void 0);
   it("MC5: full-union MiddlewareTemplate (SU=Rock|Gem) is assignable to narrow resolver return type (SU=Rock)", () =>
@@ -1068,8 +756,8 @@ describe("§MC middleware compile-time constraints", () => {
 
   it("14j9: MiddlewareTemplate<C,H,SU>-typed value is returnable from MiddlewareCommand.defaultResolver callable", () => {
     // Regression guard for the subtype chain:
-    //   MiddlewareTemplate<C,H,SU>  →  MiddlewareTemplate<MiddlewareCommand<B,O,R,BSL>, any[], BSL[number]>
-    //                               →  Template<Command<B,O,R,BSL>, any[], BSL[number]>
+    //   MiddlewareTemplate<C,H,SU>  →  MiddlewareTemplate<MiddlewareCommand<B,O,R,BSL>, BSL[number]>
+    //                               →  Template<Command<B,O,R,BSL>, BSL[number]>
     //
     // Unlike 14j6 (inline object literal, types inferred from context), this test uses an
     // explicitly typed MiddlewareTemplate<C,H,SU> variable. TypeScript must resolve
@@ -1079,7 +767,7 @@ describe("§MC middleware compile-time constraints", () => {
     //       change on MiddlewareTemplate's C parameter)
     //   (2) Template.execute losing `inner: never`, which would break the subtype chain
     //   (3) inner becoming optional in MiddlewareTemplate
-    const catchAll: MiddlewareTemplate<TraceMiddleware, [], Rock | Gem> = {
+    const catchAll: MiddlewareTemplate<TraceMiddleware, Rock | Gem> = {
       execute: <T extends Rock | Gem>(s: T, o: Ctx, inner: Runnable<T, Ctx, Res>) =>
         inner.run(s, o),
     };
@@ -1281,7 +969,7 @@ describe("§14k candidate-set: multi-candidate resolver union return type (odeto
   // bare sibling stub. The guarantee bites as soon as strategies gain real members — which
   // is the realistic case. This proof uses strategies with distinct members.
 
-  abstract class AccessTemplate implements Template<CandidateCommand, [], Dog> {
+  abstract class AccessTemplate implements Template<CandidateCommand, Dog> {
     execute(_s: Dog, _o: string): string {
       return "access";
     }

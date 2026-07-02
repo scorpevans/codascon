@@ -75,7 +75,7 @@ interface GroomResult {
 class FeedCommand extends Command<Person, { time: string }, FeedResult, [Dog, Cat, Bird]> {
   readonly commandName = "feed" as const;
 
-  resolveDog(dog: Dog, obj: Readonly<{ time: string }>): Template<FeedCommand, any[], Dog> {
+  resolveDog(dog: Dog, obj: Readonly<{ time: string }>): Template<FeedCommand, Dog> {
     return {
       execute: (subject: Dog, object: { time: string }): FeedResult => ({
         fed: true,
@@ -85,7 +85,7 @@ class FeedCommand extends Command<Person, { time: string }, FeedResult, [Dog, Ca
     };
   }
 
-  resolveCat(cat: Cat, obj: Readonly<{ time: string }>): Template<FeedCommand, any[], Cat> {
+  resolveCat(cat: Cat, obj: Readonly<{ time: string }>): Template<FeedCommand, Cat> {
     return {
       execute: (subject: Cat, object: { time: string }): FeedResult => ({
         fed: true,
@@ -95,7 +95,7 @@ class FeedCommand extends Command<Person, { time: string }, FeedResult, [Dog, Ca
     };
   }
 
-  resolveBird(bird: Bird, obj: Readonly<{ time: string }>): Template<FeedCommand, any[], Bird> {
+  resolveBird(bird: Bird, obj: Readonly<{ time: string }>): Template<FeedCommand, Bird> {
     return {
       execute: (subject: Bird, object: { time: string }): FeedResult => ({
         fed: bird.canFly,
@@ -109,7 +109,7 @@ class FeedCommand extends Command<Person, { time: string }, FeedResult, [Dog, Ca
 class GroomCommand extends Command<Person, Clinic, GroomResult, [Dog, Cat]> {
   readonly commandName = "groom" as const;
 
-  resolveDog(dog: Dog, clinic: Readonly<Clinic>): Template<GroomCommand, any[], Dog> {
+  resolveDog(dog: Dog, clinic: Readonly<Clinic>): Template<GroomCommand, Dog> {
     return {
       execute: (subject: Dog, object: Clinic): GroomResult => ({
         groomed: true,
@@ -119,7 +119,7 @@ class GroomCommand extends Command<Person, Clinic, GroomResult, [Dog, Cat]> {
     };
   }
 
-  resolveCat(cat: Cat, clinic: Readonly<Clinic>): Template<GroomCommand, any[], Cat> {
+  resolveCat(cat: Cat, clinic: Readonly<Clinic>): Template<GroomCommand, Cat> {
     return {
       execute: (subject: Cat, object: Clinic): GroomResult => ({
         groomed: cat.indoor,
@@ -626,19 +626,9 @@ type AppContext = { theme: string };
 
 // ── Templates ────────────────────────────────────────────────────
 
-class TextRenderTemplate implements Template<RenderCommand, [], TextNode> {
+class TextRenderTemplate implements Template<RenderCommand, TextNode> {
   execute(subject: TextNode, object: AppContext): string {
     return `<span class="${object.theme}">${subject.text}</span>`;
-  }
-}
-
-class DocExportTextTemplate implements Template<DocExportCommand, [RenderCommand], TextNode> {
-  // CommandHooks<[RenderCommand]> requires this property
-  constructor(public readonly render: RenderCommand) {}
-
-  execute(subject: TextNode, object: AppContext): string {
-    const rendered = this.render.run(subject, object);
-    return `[EXPORTED] ${rendered}`;
   }
 }
 
@@ -657,17 +647,6 @@ class RenderCommand extends Command<Subject, AppContext, string, [TextNode, Imag
         return `<img src="${subj.url}" class="${obj.theme}" />`;
       },
     };
-  }
-}
-
-class DocExportCommand extends Command<Subject, AppContext, string, [TextNode]> {
-  readonly commandName = "docExport" as const;
-  constructor(public readonly render: RenderCommand) {
-    super();
-  }
-
-  resolveTextNode(subject: TextNode, object: Readonly<AppContext>) {
-    return new DocExportTextTemplate(this.render);
   }
 }
 
@@ -693,76 +672,6 @@ class DocExportCommand extends Command<Subject, AppContext, string, [TextNode]> 
   };
 }
 
-// ── 16d. Compile: executing command on unsupported subject ───────
-
-{
-  const exportCmd = new DocExportCommand(new RenderCommand());
-  const _16d = () => {
-    // @ts-expect-error — DocExportCommand only visits [TextNode], ImageNode not in union
-    exportCmd.run(new ImageNode("hero.png"), { theme: "light" });
-  };
-}
-
-// ── 16e. Compile: structural DI enforcement — missing hook prop ──
-
-{
-  // @ts-expect-error — Property 'render' is missing in type 'IncompleteExportTemplate'
-  // but required in type 'CommandHooks<[RenderCommand]>'
-  class IncompleteExportTemplate implements Template<DocExportCommand, [RenderCommand], TextNode> {
-    execute(subject: TextNode, object: AppContext): string {
-      return "Fail";
-    }
-  }
-}
-
-// ── 16f. Compile: hook that doesn't support target subject ───────
-//
-//   ImageOnlyCommand only visits ImageNode (declares resolveImageNode).
-//   When used as a hook for Template<..., [ImageOnlyCommand], TextNode>,
-//   CommandHooks checks that ImageOnlyCommand has resolveTextNode — it
-//   does not, so the hook property resolves to `never`.
-//   The @ts-expect-error below proves the error surfaces at the satisfies site.
-//   The invocation-site proof (_16f) shows it's also caught there.
-
-{
-  class ImageOnlyCommand extends Command<Subject, AppContext, string, [ImageNode]> {
-    readonly commandName = "imageOnly" as const;
-    resolveImageNode() {
-      return { execute: () => "img" };
-    }
-  }
-
-  class TextCommandWithImageHook extends Command<Subject, AppContext, string, [TextNode]> {
-    readonly commandName = "textWithImageHook" as const;
-    private imgCmd: ImageOnlyCommand;
-    constructor(imgCmd: ImageOnlyCommand) {
-      super();
-      this.imgCmd = imgCmd;
-    }
-
-    resolveTextNode() {
-      return {
-        // @ts-expect-error — ImageOnlyCommand lacks resolveTextNode, so CommandHooks
-        // resolves to { imageOnly: "Error: hook Command does not declare resolver methods for all subjects in SU" }
-        imageOnly: this.imgCmd,
-        execute: (subject: TextNode, object: AppContext): string => {
-          return subject.text;
-        },
-      } satisfies Template<TextCommandWithImageHook, [ImageOnlyCommand], TextNode>;
-    }
-  }
-
-  // The command itself runs fine because execute doesn't invoke the bad hook
-  const cmd = new TextCommandWithImageHook(new ImageOnlyCommand());
-  const imgCmd = new ImageOnlyCommand();
-
-  // Also caught at the invocation site:
-  const _16f = () => {
-    // @ts-expect-error — TextNode is not assignable to ImageNode
-    imgCmd.run(new TextNode("oops"), { theme: "x" });
-  };
-}
-
 describe("§16 document domain — second independent domain validation", () => {
   it("double-dispatch routes TextNode and ImageNode to correct templates", () => {
     const ctx: AppContext = { theme: "dark-mode" };
@@ -775,19 +684,7 @@ describe("§16 document domain — second independent domain validation", () => 
     strictEqual(imageResult, '<img src="hero.png" class="dark-mode" />');
   });
 
-  it("nested hook: DocExportCommand → RenderCommand via template DI", () => {
-    const ctx: AppContext = { theme: "dark-mode" };
-    const renderCmd = new RenderCommand();
-    const exportCmd = new DocExportCommand(renderCmd);
-
-    const result = exportCmd.run(new TextNode("Nested Context"), ctx);
-    strictEqual(result, '[EXPORTED] <span class="dark-mode">Nested Context</span>');
-  });
-
   it("16c: missing resolveImageNode rejected at call site", () => void 0);
-  it("16d: ImageNode rejected by TextNode-only DocExportCommand", () => void 0);
-  it("16e: template missing hook `render` property rejected at implements", () => void 0);
-  it("16f: hook invoked on wrong subject rejected at call site", () => void 0);
 });
 
 // ═══════════════════════════════════════════════════════════════════

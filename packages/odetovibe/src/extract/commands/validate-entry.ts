@@ -22,7 +22,6 @@ import type {
   MiddlewareTemplateEntry,
   MiddlewareStrategyEntry,
 } from "../domain-types.js";
-import { ValidateCommandHooksCommand } from "./validate-command-hooks.js";
 import { commandSubjects } from "../../command-subjects.js";
 
 // ═══════════════════════════════════════════════════════════════════
@@ -77,11 +76,7 @@ function normalizeCommandKey(key: string): string {
 //   - resolverName must be unique across all subjectTypes
 // ═══════════════════════════════════════════════════════════════════
 
-abstract class SubjectTypeValidator implements Template<
-  ValidateEntryCommand,
-  [],
-  SubjectTypeEntry
-> {
+abstract class SubjectTypeValidator implements Template<ValidateEntryCommand, SubjectTypeEntry> {
   execute(subject: SubjectTypeEntry, object: Readonly<ConfigIndex>): ValidationResult {
     const errors: ValidationError[] = [];
     const { key, config } = subject;
@@ -120,7 +115,7 @@ class SubjectTypeValidatorDefault extends SubjectTypeValidator {}
 // Plain types have no resolverName — no structural constraints to check.
 // ═══════════════════════════════════════════════════════════════════
 
-abstract class PlainTypeValidator implements Template<ValidateEntryCommand, [], PlainTypeEntry> {
+abstract class PlainTypeValidator implements Template<ValidateEntryCommand, PlainTypeEntry> {
   execute(subject: PlainTypeEntry, object: Readonly<ConfigIndex>): ValidationResult {
     return ok();
   }
@@ -143,7 +138,7 @@ class PlainTypeValidatorDefault extends PlainTypeValidator {}
 //   - strategy names must be unique across all templates within a Command
 // ═══════════════════════════════════════════════════════════════════
 
-abstract class CommandValidator implements Template<ValidateEntryCommand, [], CommandEntry> {
+abstract class CommandValidator implements Template<ValidateEntryCommand, CommandEntry> {
   execute(subject: CommandEntry, object: Readonly<ConfigIndex>): ValidationResult {
     const errors: ValidationError[] = [];
     const { key, config } = subject;
@@ -399,17 +394,13 @@ class CommandValidatorDefault extends CommandValidator {}
 //
 // Rules:
 //   - subjectSubset (if present) must be subset of parent Command's subject union
-//   - commandHooks delegated to ValidateCommandHooksCommand hook
 //   - must not appear directly in parent Command's resolvers (abstract — use Strategy.*)
 // ═══════════════════════════════════════════════════════════════════
 
 abstract class AbstractTemplateValidator implements Template<
   ValidateEntryCommand,
-  [ValidateCommandHooksCommand],
   AbstractTemplateEntry
 > {
-  readonly validateCommandHooks = new ValidateCommandHooksCommand();
-
   execute(subject: AbstractTemplateEntry, object: Readonly<ConfigIndex>): ValidationResult {
     const errors: ValidationError[] = [];
     const { key, commandKey, config } = subject;
@@ -437,8 +428,6 @@ abstract class AbstractTemplateValidator implements Template<
       }
     }
 
-    errors.push(...this.validateCommandHooks.run(subject, object).errors);
-
     // Abstract templates must not appear directly in resolvers — check every candidate
     for (const targets of Object.values(cmdEntry.resolvers)) {
       if (targets.includes(key)) {
@@ -465,16 +454,9 @@ class AbstractTemplateValidatorDefault extends AbstractTemplateValidator {}
 //   - parent must be an AbstractTemplateEntry within the same Command
 //   - subjectSubset (if present) must be subset of parent Template's effective subjectSubset
 //   - subjectSubset is only meaningful when parent Template isParameterized
-//   - commandHooks delegated to ValidateCommandHooksCommand hook
 // ═══════════════════════════════════════════════════════════════════
 
-abstract class StrategyValidator implements Template<
-  ValidateEntryCommand,
-  [ValidateCommandHooksCommand],
-  StrategyEntry
-> {
-  readonly validateCommandHooks = new ValidateCommandHooksCommand();
-
+abstract class StrategyValidator implements Template<ValidateEntryCommand, StrategyEntry> {
   execute(subject: StrategyEntry, object: Readonly<ConfigIndex>): ValidationResult {
     const errors: ValidationError[] = [];
     const { key, templateKey, commandKey, config } = subject;
@@ -521,8 +503,6 @@ abstract class StrategyValidator implements Template<
       }
     }
 
-    errors.push(...this.validateCommandHooks.run(subject, object).errors);
-
     return errors.length > 0 ? fail(...errors) : ok();
   }
 }
@@ -542,7 +522,6 @@ class StrategyValidatorDefault extends StrategyValidator {}
 
 abstract class MiddlewareCommandValidator implements Template<
   ValidateEntryCommand,
-  [],
   MiddlewareCommandEntry
 > {
   execute(subject: MiddlewareCommandEntry, object: Readonly<ConfigIndex>): ValidationResult {
@@ -772,11 +751,8 @@ class MiddlewareCommandValidatorDefault extends MiddlewareCommandValidator {}
 
 abstract class MiddlewareTemplateValidator implements Template<
   ValidateEntryCommand,
-  [ValidateCommandHooksCommand],
   MiddlewareTemplateEntry
 > {
-  readonly validateCommandHooks = new ValidateCommandHooksCommand();
-
   execute(subject: MiddlewareTemplateEntry, object: Readonly<ConfigIndex>): ValidationResult {
     const errors: ValidationError[] = [];
     const { key, commandKey, config } = subject;
@@ -808,8 +784,6 @@ abstract class MiddlewareTemplateValidator implements Template<
       }
     }
 
-    errors.push(...this.validateCommandHooks.run(subject, object).errors);
-
     // Abstract templates must not appear directly in resolvers — check every candidate
     for (const targets of Object.values(cmdEntry.resolvers)) {
       if (targets.includes(key)) {
@@ -839,11 +813,8 @@ class MiddlewareTemplateValidatorDefault extends MiddlewareTemplateValidator {}
 
 abstract class MiddlewareStrategyValidator implements Template<
   ValidateEntryCommand,
-  [ValidateCommandHooksCommand],
   MiddlewareStrategyEntry
 > {
-  readonly validateCommandHooks = new ValidateCommandHooksCommand();
-
   execute(subject: MiddlewareStrategyEntry, object: Readonly<ConfigIndex>): ValidationResult {
     const errors: ValidationError[] = [];
     const { key, templateKey, commandKey, config } = subject;
@@ -888,8 +859,6 @@ abstract class MiddlewareStrategyValidator implements Template<
         }
       }
     }
-
-    errors.push(...this.validateCommandHooks.run(subject, object).errors);
 
     return errors.length > 0 ? fail(...errors) : ok();
   }

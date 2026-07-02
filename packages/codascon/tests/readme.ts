@@ -65,7 +65,7 @@ class LogCommand extends Command<Person, { message: string }, void, [Student], [
   readonly commandName = "log" as const;
   private readonly entry = new LogEntry();
   readonly defaultResolver = (_p: Professor, _entry: { message: string }) => this.entry; // fallback for defaulted subjects
-  resolveStudent(_s: Student): Template<LogCommand, [], Student> {
+  resolveStudent(_s: Student): Template<LogCommand, Student> {
     return this.entry;
   }
 }
@@ -73,13 +73,14 @@ class LogCommand extends Command<Person, { message: string }, void, [Student], [
 // ── CheckoutTemplate — parameterized ──────────────────────────────────────────
 // SU narrows each Strategy to its specific Subject, giving typed access to
 // subject-specific fields (year, department).
-// Declares LogCommand as a hook — shared across all Strategies.
+// Holds a LogCommand as a plain field — shared across all Strategies. Calling
+// this.log.run(subject, ...) is checked at the call site to cover every SU subject.
 // The cast to Equipment & { days: number } centralises the guarantee that
 // middleware always fills days before the strategy runs.
 
 abstract class CheckoutTemplate<
   SU extends CommandSubjectUnion<CheckoutCommand>,
-> implements Template<CheckoutCommand, [LogCommand], SU> {
+> implements Template<CheckoutCommand, SU> {
   readonly log = new LogCommand();
 
   execute(subject: SU, equipment: Equipment): CheckoutResult {
@@ -115,7 +116,7 @@ class ProfessorCheckout extends CheckoutTemplate<Professor> {
 
 abstract class CheckoutMiddlewareTemplate<
   SU extends CommandSubjectUnion<CheckoutMiddleware>,
-> implements MiddlewareTemplate<CheckoutMiddleware, [LogCommand], SU> {
+> implements MiddlewareTemplate<CheckoutMiddleware, SU> {
   readonly log = new LogCommand();
 
   execute<T extends SU>(
@@ -158,7 +159,7 @@ class CheckoutMiddleware extends MiddlewareCommand<
   resolveProfessor(
     _p: Professor,
     _e: Equipment,
-  ): MiddlewareTemplate<CheckoutMiddleware, [LogCommand], Professor> {
+  ): MiddlewareTemplate<CheckoutMiddleware, Professor> {
     return this.forProfessor;
   }
 }
@@ -172,13 +173,10 @@ class CheckoutCommand extends Command<Person, Equipment, CheckoutResult, [Studen
     return [new CheckoutMiddleware()];
   }
 
-  resolveStudent(_s: Student, _e: Equipment): Template<CheckoutCommand, [LogCommand], Student> {
+  resolveStudent(_s: Student, _e: Equipment): Template<CheckoutCommand, Student> {
     return new StudentCheckout();
   }
-  resolveProfessor(
-    _p: Professor,
-    _e: Equipment,
-  ): Template<CheckoutCommand, [LogCommand], Professor> {
+  resolveProfessor(_p: Professor, _e: Equipment): Template<CheckoutCommand, Professor> {
     return new ProfessorCheckout();
   }
 }

@@ -827,14 +827,14 @@ describe("AbstractTemplateEmitter — AbstractTemplateEntry", () => {
     expect(cls.getTypeParameters()).toHaveLength(0);
   });
 
-  it("implements Template<Command, [], SU> in the parameterized case", () => {
+  it("implements Template<Command, SU> in the parameterized case", () => {
     const project = makeProject();
     emitCmd.run(tplEntry, ctx(withCmd, project));
     const t = text(project, "commands/access-building.ts");
-    expect(t).toContain("Template<AccessBuildingCommand, [], SU>");
+    expect(t).toContain("Template<AccessBuildingCommand, SU>");
   });
 
-  it("implements Template<Command, [], CommandSubjectUnion<Command>> in the non-parameterized case", () => {
+  it("implements Template<Command, CommandSubjectUnion<Command>> in the non-parameterized case", () => {
     const nonParam = new AbstractTemplateEntry("FlatTemplate", "AccessBuildingCommand", {
       isParameterized: false,
       strategies: { StratA: {} },
@@ -843,7 +843,7 @@ describe("AbstractTemplateEmitter — AbstractTemplateEntry", () => {
     emitCmd.run(nonParam, ctx(withCmd, project));
     const t = text(project, "commands/access-building.ts");
     expect(t).toContain(
-      "Template<AccessBuildingCommand, [], CommandSubjectUnion<AccessBuildingCommand>>",
+      "Template<AccessBuildingCommand, CommandSubjectUnion<AccessBuildingCommand>>",
     );
   });
 
@@ -879,65 +879,6 @@ describe("AbstractTemplateEmitter — AbstractTemplateEntry", () => {
       .getMethodOrThrow("execute");
     expect(execute.isAsync()).toBe(true);
     expect(execute.getReturnTypeNode()?.getText()).toBe("Promise<AccessResult>");
-  });
-
-  it("emits hook properties and imports hook Command class when commandHooks declared", () => {
-    // Set up a hook command that lives in a separate file
-    const auditCmd = new CommandEntry("AuditCommand", {
-      commandName: "audit",
-      baseType: "Person",
-      objectType: "Building",
-      returnType: "AccessResult",
-      resolvers: { Student: "GrantAccess" },
-      templates: { GrantAccess: { isParameterized: false, strategies: {} } },
-    });
-    const tplWithHook = new AbstractTemplateEntry("HookedTemplate", "AccessBuildingCommand", {
-      isParameterized: false,
-      commandHooks: { audit: "AuditCommand" },
-      strategies: { StratA: {} },
-    });
-    const index: ConfigIndex = {
-      ...withCmd,
-      commands: new Map([
-        ["AccessBuildingCommand", cmdEntry],
-        ["AuditCommand", auditCmd],
-      ]),
-    };
-    const project = makeProject();
-    emitCmd.run(tplWithHook, ctx(index, project));
-    const t = text(project, "commands/access-building.ts");
-    expect(t).toContain("readonly audit = new AuditCommand()");
-    expect(t).toContain(
-      "Template<AccessBuildingCommand, [AuditCommand], CommandSubjectUnion<AccessBuildingCommand>>",
-    );
-    // AuditCommand must be imported as a value
-    const sf = project.getSourceFileOrThrow("commands/access-building.ts");
-    const hookImp = sf
-      .getImportDeclarations()
-      .find((d) => d.getModuleSpecifierValue().includes("audit") && !d.isTypeOnly());
-    expect(hookImp?.getNamedImports().map((n) => n.getName())).toContain("AuditCommand");
-  });
-
-  it("adds a second name to an existing hook value-import when two hooks resolve to the same file path (line 45)", () => {
-    // hookImportPath("FooCommand") = "./foo.js"  (strips "Command" → "Foo" → kebab "foo")
-    // hookImportPath("Foo")        = "./foo.js"  (no "Command" suffix → "Foo" → kebab "foo")
-    // 1st ensureValueImport(sf, "./foo.js", "FooCommand") → creates import { FooCommand } (else branch)
-    // 2nd ensureValueImport(sf, "./foo.js", "Foo")        → decl exists, "Foo" absent → line 45 fires
-    const tplWithTwoHooks = new AbstractTemplateEntry("HookedTemplate", "AccessBuildingCommand", {
-      isParameterized: false,
-      commandHooks: { hookA: "FooCommand", hookB: "Foo" },
-      strategies: { StratA: {} },
-    });
-    const project = makeProject();
-    emitCmd.run(tplWithTwoHooks, ctx(withCmd, project));
-    const sf = project.getSourceFileOrThrow("commands/access-building.ts");
-    const fooImport = sf
-      .getImportDeclarations()
-      .find((d) => d.getModuleSpecifierValue() === "./foo.js" && !d.isTypeOnly());
-    expect(fooImport).toBeDefined();
-    const names = fooImport!.getNamedImports().map((n) => n.getName());
-    expect(names).toContain("FooCommand");
-    expect(names).toContain("Foo");
   });
 
   it("imports subject, returnType and objectType from declared sources in configIndex.typeImports", () => {
@@ -999,16 +940,16 @@ describe("AbstractTemplateEmitter — isParameterized: false", () => {
     expect(cls.isAbstract()).toBe(true);
   });
 
-  it("implements Template<Command, [], CommandSubjectUnion<Command>> (full union when no subjectSubset)", () => {
+  it("implements Template<Command, CommandSubjectUnion<Command>> (full union when no subjectSubset)", () => {
     const project = makeProject();
     emitCmd.run(tplEntry, ctx(withCmd, project));
     const t = text(project, "commands/access-building.ts");
     expect(t).toContain(
-      "Template<AccessBuildingCommand, [], CommandSubjectUnion<AccessBuildingCommand>>",
+      "Template<AccessBuildingCommand, CommandSubjectUnion<AccessBuildingCommand>>",
     );
   });
 
-  it("implements Template<Command, [], CommandSubjectUnion<Command>> when subjectSubset is empty array", () => {
+  it("implements Template<Command, CommandSubjectUnion<Command>> when subjectSubset is empty array", () => {
     const emptySubsetTpl = new AbstractTemplateEntry("FlatTemplate", "AccessBuildingCommand", {
       isParameterized: false,
       subjectSubset: [],
@@ -1018,7 +959,7 @@ describe("AbstractTemplateEmitter — isParameterized: false", () => {
     emitCmd.run(emptySubsetTpl, ctx(withCmd, project));
     const t = text(project, "commands/access-building.ts");
     expect(t).toContain(
-      "Template<AccessBuildingCommand, [], CommandSubjectUnion<AccessBuildingCommand>>",
+      "Template<AccessBuildingCommand, CommandSubjectUnion<AccessBuildingCommand>>",
     );
   });
 
@@ -1031,7 +972,7 @@ describe("AbstractTemplateEmitter — isParameterized: false", () => {
     const project = makeProject();
     emitCmd.run(narrowed, ctx(withCmd, project));
     const t = text(project, "commands/access-building.ts");
-    expect(t).toContain("Template<AccessBuildingCommand, [], Student>");
+    expect(t).toContain("Template<AccessBuildingCommand, Student>");
   });
 
   it("emits execute with a throw stub and @odetovibe-generated comment", () => {
@@ -1042,34 +983,6 @@ describe("AbstractTemplateEmitter — isParameterized: false", () => {
     expect(execute.isAbstract()).toBe(false);
     expect(execute.getBodyText()).toContain("@odetovibe-generated");
     expect(execute.getBodyText()).toContain("throw new Error");
-  });
-
-  it("emits hook properties when commandHooks is declared", () => {
-    const auditCmd = new CommandEntry("AuditCommand", {
-      commandName: "audit",
-      baseType: "Person",
-      objectType: "Building",
-      returnType: "AccessResult",
-      resolvers: { Student: "GrantAccess" },
-      templates: { GrantAccess: { isParameterized: false, strategies: {} } },
-    });
-    const tplWithHook = new AbstractTemplateEntry("GrantAccess", "AccessBuildingCommand", {
-      isParameterized: false,
-      commandHooks: { audit: "AuditCommand" },
-      strategies: {},
-    });
-    const index: ConfigIndex = {
-      ...withCmd,
-      commands: new Map([
-        ["AccessBuildingCommand", cmdEntry],
-        ["AuditCommand", auditCmd],
-      ]),
-    };
-    const project = makeProject();
-    emitCmd.run(tplWithHook, ctx(index, project));
-    const t = text(project, "commands/access-building.ts");
-    expect(t).toContain("readonly audit = new AuditCommand()");
-    expect(t).toContain("Template<AccessBuildingCommand, [AuditCommand],");
   });
 
   it("execute is not async when returnAsync is absent", () => {
@@ -1278,48 +1191,6 @@ describe("StrategyClassEmitter", () => {
       .getSourceFileOrThrow("commands/access-building.ts")
       .getClassOrThrow("DepartmentMatch");
     expect(cls.getProperties()).toHaveLength(0);
-    expect(cls.getMethods()).toHaveLength(0);
-  });
-
-  it("emits hook override properties when strategy declares commandHooks", () => {
-    const auditCmd = new CommandEntry("StrictAuditCommand", {
-      commandName: "audit",
-      baseType: "Person",
-      objectType: "Building",
-      returnType: "AccessResult",
-      resolvers: { Student: "GrantAccess" },
-      templates: { GrantAccess: { isParameterized: false, strategies: {} } },
-    });
-    const tplWithHook = new AbstractTemplateEntry("AccessTemplate", "AccessBuildingCommand", {
-      isParameterized: true,
-      subjectSubset: ["Student"],
-      commandHooks: { audit: "AuditCommand" },
-      strategies: { DepartmentMatch: {} },
-    });
-    const stratWithOverride = new StrategyEntry(
-      "DepartmentMatch",
-      "AccessTemplate",
-      "AccessBuildingCommand",
-      {
-        subjectSubset: ["Student"],
-        commandHooks: { audit: "StrictAuditCommand" },
-      },
-    );
-    const index: ConfigIndex = {
-      ...withCmd,
-      commands: new Map([
-        ["AccessBuildingCommand", cmdEntry],
-        ["StrictAuditCommand", auditCmd],
-      ]),
-      abstractTemplates: new Map([["AccessBuildingCommand.AccessTemplate", tplWithHook]]),
-    };
-    const project = makeProject();
-    emitCmd.run(stratWithOverride, ctx(index, project));
-    const t = text(project, "commands/access-building.ts");
-    expect(t).toContain("readonly audit = new StrictAuditCommand()");
-    const cls = project
-      .getSourceFileOrThrow("commands/access-building.ts")
-      .getClassOrThrow("DepartmentMatch");
     expect(cls.getMethods()).toHaveLength(0);
   });
 
@@ -1801,12 +1672,12 @@ describe("MiddlewareAbstractTemplateEmitter — isParameterized: true", () => {
     expect(cls.getTypeParameters()[0].getText()).toBe("SU extends Rock");
   });
 
-  it("implements MiddlewareTemplate<ParentKey, [], SU> in the parameterized case", () => {
+  it("implements MiddlewareTemplate<ParentKey, SU> in the parameterized case", () => {
     const project = makeProject();
     emitCmd.run(mwTplEntry, ctx(mwTplIndex, project));
     const sf = project.getSourceFileOrThrow("commands/trace-middleware.ts");
     const cls = sf.getClassOrThrow("TraceRock");
-    expect(cls.getImplements()[0].getText()).toBe("MiddlewareTemplate<TraceMiddleware, [], SU>");
+    expect(cls.getImplements()[0].getText()).toBe("MiddlewareTemplate<TraceMiddleware, SU>");
   });
 
   it("emits a 3-arg execute with inner: Runnable<SU, O, R>", () => {
@@ -1863,7 +1734,7 @@ describe("MiddlewareAbstractTemplateEmitter — isParameterized: false", () => {
     emitCmd.run(mwFixedTplEntry, ctx(mwFixedTplIndex, project));
     const sf = project.getSourceFileOrThrow("commands/trace-middleware.ts");
     const cls = sf.getClassOrThrow("TraceRock");
-    expect(cls.getImplements()[0].getText()).toBe("MiddlewareTemplate<TraceMiddleware, [], Rock>");
+    expect(cls.getImplements()[0].getText()).toBe("MiddlewareTemplate<TraceMiddleware, Rock>");
   });
 
   it("execute inner parameter uses the concrete SU type, not SU", () => {

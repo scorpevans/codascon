@@ -3,7 +3,7 @@ import type { Template } from "codascon";
 import type { User, Greeting, Person } from "../domain-types.js";
 import { Command } from "codascon";
 
-export abstract class UserGreeter implements Template<GreetCommand, [], User> {
+export abstract class UserGreeter implements Template<GreetCommand, User> {
   /*
   Coder comment
   */

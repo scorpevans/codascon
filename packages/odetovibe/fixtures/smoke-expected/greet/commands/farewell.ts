@@ -3,7 +3,7 @@ import type { Template, CommandSubjectUnion } from "codascon";
 import type { User, Greeting, Guest, Person } from "../domain-types.js";
 import { Command } from "codascon";
 
-abstract class UserFarewell implements Template<FarewellCommand, [], User> {
+abstract class UserFarewell implements Template<FarewellCommand, User> {
   execute(subject: User, object: Readonly<Greeting>): Greeting {
     throw new Error("Not implemented"); // @odetovibe-generated
   }
@@ -13,7 +13,6 @@ class UserFarewellDefault extends UserFarewell {}
 
 abstract class GuestFarewell implements Template<
   FarewellCommand,
-  [],
   CommandSubjectUnion<FarewellCommand>
 > {
   execute(

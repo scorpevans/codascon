@@ -63,48 +63,6 @@ domainTypes:
   ExtractResult:
 
 commands:
-  # Validates commandHooks entries in a template or strategy config.
-  # Used as a hook in AbstractTemplateValidator, StrategyValidator,
-  # MiddlewareTemplateValidator, and MiddlewareStrategyValidator to
-  # centralise commandHooks validation without duplicating logic.
-  #
-  # AbstractTemplateHooksValidator handles both AbstractTemplateEntry
-  # and MiddlewareTemplateEntry — same rules, both look up commands
-  # and middlewareCommands for hook refs.
-  # StrategyHooksValidator handles both StrategyEntry and
-  # MiddlewareStrategyEntry — same rules, both look up parent template
-  # in abstractTemplates and middlewareTemplates.
-  ValidateCommandHooksCommand:
-    commandName: validateCommandHooks
-    baseType: ConfigEntry
-    objectType: ConfigIndex
-    returnType: ValidationResult
-    resolvers:
-      AbstractTemplateEntry: AbstractTemplateHooksValidatorDefault
-      StrategyEntry: StrategyHooksValidatorDefault
-      MiddlewareTemplateEntry: AbstractTemplateHooksValidatorDefault
-      MiddlewareStrategyEntry: StrategyHooksValidatorDefault
-    templates:
-      # Checks that commandHooks values reference known Commands or
-      # MiddlewareCommands. Handles both AbstractTemplateEntry and
-      # MiddlewareTemplateEntry (same validation logic).
-      AbstractTemplateHooksValidator:
-        isParameterized: false
-        subjectSubset: [AbstractTemplateEntry, MiddlewareTemplateEntry]
-        strategies:
-          AbstractTemplateHooksValidatorDefault: {}
-
-      # Checks that commandHooks keys are a subset of the parent
-      # Template's commandHooks keys, and that values reference known
-      # Commands or MiddlewareCommands. Handles both StrategyEntry and
-      # MiddlewareStrategyEntry — looks up parent in both
-      # abstractTemplates and middlewareTemplates.
-      StrategyHooksValidator:
-        isParameterized: false
-        subjectSubset: [StrategyEntry, MiddlewareStrategyEntry]
-        strategies:
-          StrategyHooksValidatorDefault: {}
-
   ValidateEntryCommand:
     commandName: validateEntry
     baseType: ConfigEntry
@@ -141,23 +99,17 @@ commands:
         strategies:
           CommandValidatorDefault: {}
 
-      # Checks subjectSubset, delegates commandHooks to ValidateCommandHooksCommand hook,
-      # and that it is not in resolvers directly
+      # Checks subjectSubset and that it is not in resolvers directly
       AbstractTemplateValidator:
         isParameterized: false
         subjectSubset: [AbstractTemplateEntry]
-        commandHooks:
-          validateCommandHooks: ValidateCommandHooksCommand
         strategies:
           AbstractTemplateValidatorDefault: {}
 
-      # Checks parent AbstractTemplateEntry, subjectSubset, delegates commandHooks
-      # key-subset and value checks to ValidateCommandHooksCommand hook
+      # Checks parent AbstractTemplateEntry and subjectSubset
       StrategyValidator:
         isParameterized: false
         subjectSubset: [StrategyEntry]
-        commandHooks:
-          validateCommandHooks: ValidateCommandHooksCommand
         strategies:
           StrategyValidatorDefault: {}
 
@@ -174,8 +126,6 @@ commands:
       MiddlewareTemplateValidator:
         isParameterized: false
         subjectSubset: [MiddlewareTemplateEntry]
-        commandHooks:
-          validateCommandHooks: ValidateCommandHooksCommand
         strategies:
           MiddlewareTemplateValidatorDefault: {}
 
@@ -184,7 +134,5 @@ commands:
       MiddlewareStrategyValidator:
         isParameterized: false
         subjectSubset: [MiddlewareStrategyEntry]
-        commandHooks:
-          validateCommandHooks: ValidateCommandHooksCommand
         strategies:
           MiddlewareStrategyValidatorDefault: {}

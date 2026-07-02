@@ -18,10 +18,8 @@
  * class, which provides the `run` method that orchestrates dispatch.
  *
  * **Template** — The strategy interface. A Template declares an `execute`
- * method and optionally declares CommandHooks (references to other Commands
- * that the strategy may invoke during execution). In client code, Templates
- * are typically implemented as abstract classes, with concrete Strategies
- * extending them.
+ * method. In client code, Templates are typically implemented as abstract
+ * classes, with concrete Strategies extending them.
  *
  * **MiddlewareCommand** — A Command subclass that intercepts dispatch.
  * Middleware receives the subject, object, and `inner` (a `Runnable` representing
@@ -82,24 +80,14 @@
  *   signature (e.g. `(s: Dog) => ... & (s: Cat) => ...`), making the visit
  *   method unimplementable.
  *
- * - **Hook presence and subject coverage**: `CommandHooks<H, SU>` requires the
- *   Template to have a property for each hook Command, keyed by `commandName`,
- *   AND enforces that each hook Command declares resolver methods for every Subject
- *   in `SU`. A hook missing any required resolver method resolves to an error string
- *   at the `implements` site — no value of the hook's class satisfies the string
- *   literal type, producing a compile error.
- *
  * ## Client Patterns
  *
  * **Template as abstract class with Strategies:**
  * ```ts
  * abstract class AccessTemplate<SU extends CommandSubjectUnion<AccessCommand>>
- *   implements Template<AccessCommand, [AuditCommand], SU>
+ *   implements Template<AccessCommand, SU>
  * {
- *   abstract readonly audit: AuditCommand;  // hook — instantiated by Strategy
- *
  *   execute(subject: SU, object: Building): AccessResult {
- *     this.audit.run(subject, { action: "access" });
  *     return this.doAccess(subject, object);
  *   }
  *
@@ -107,16 +95,9 @@
  * }
  *
  * class GrantAccess extends AccessTemplate<Student> {
- *   readonly audit = new AuditCommand();
  *   protected doAccess(s: Student, b: Building) { return { granted: true }; }
  * }
  * ```
- *
- * **Hooks can be:**
- * - Abstract on the Template, instantiated by the Strategy
- * - Concrete on the Template (shared across all Strategies)
- * - Overridden by the Strategy
- * - Injected via constructor during strategy resolution in the Command's resolver method
  *
  * **SU parameterization:**
  * A Template can parameterize its SU (`T<SU extends ...>`), allowing Strategies
@@ -273,21 +254,21 @@ export type CommandBase<C> = C extends CommandSignature<infer B, any, any, any, 
  *
  * Returns `never` if `C` does not have a `commandName` property at all,
  * or for `any` (IsAny guard). Returns `WidenedCommandNameError` for non-literal
- * `string` commandNames — a descriptive error key that surfaces at the hook
- * property declaration inside the Template's `implements` check, making the
- * miswiring visible rather than silently dropping the hook requirement.
+ * `string` commandNames — a descriptive error key that surfaces wherever the
+ * extracted name is used, making a non-literal `commandName` visible rather than
+ * silently widened to `string`.
  *
  * @example
  * class FeedCmd extends Command<...> { readonly commandName = "feed" as const; }
  * type T = CommandName<FeedCmd>;  // "feed"
  */
 type WidenedCommandNameError =
-  "commandName must be a literal. Fix: readonly commandName = 'myHook' as const";
+  "commandName must be a literal. Fix: readonly commandName = 'myCommand' as const";
 
 /** Extracts the `commandName` string literal type from a Command. Returns a descriptive error string for non-literal `commandName`, `never` for absent `commandName` or `any`. */
 export type CommandName<C> =
   // IsAny guard: when C is `any`, return `never` so mapped types keyed by CommandName<Cmd>
-  // (e.g. CommandHooks<any[], SU>) produce {} rather than a spurious error-keyed property.
+  // collapse to {} rather than producing a spurious error-keyed property.
   0 extends 1 & C
     ? never
     : // Nominal gate: only Command subclasses carry [_commandBrand].
@@ -312,7 +293,7 @@ export type CommandName<C> =
  *
  * **Why `CommandSignature` and not `C extends Command<any, any, any, infer BRS, any>`:** the
  * heritage-clause pattern extracts the tuple via structural method-signature matching, which
- * creates a circular evaluation chain when `Template<C, any[], SU>` is involved:
+ * creates a circular evaluation chain when `Template<C, SU>` is involved:
  * `CommandSubjectUnion<C>` → structural match → `CommandSubjectStrategies` → `Visit`
  * → `Template` → `CommandSubjectUnion<C>`.
  * TypeScript detects the cycle and falls back to `any` for concrete subclasses.
@@ -348,8 +329,8 @@ export type CommandDefaultedSubjects<C> = 0 extends 1 & C
  * The full Subject union of a Command — resolved subjects plus defaulted subjects.
  *
  * This is the complete set of Subjects the Command can dispatch to, the semantic
- * anchor used throughout the type machinery (`Template` default `SU`, `CommandHooks`
- * coverage, `Visit`, middleware coverage). It is the union of the two halves of the
+ * anchor used throughout the type machinery (`Template` default `SU`, `Visit`,
+ * middleware coverage). It is the union of the two halves of the
  * resolution partition — deliberately a `|` of the two `[number]` projections rather
  * than a variadic tuple concat, which keeps evaluation cheap and avoids deferral.
  *
@@ -367,30 +348,20 @@ export type CommandSubjectUnion<C> = CommandResolvedSubjects<C> | CommandDefault
  *
  * The object is `Readonly` in the resolver method signature to signal that
  * strategy selection should not mutate the object — mutation belongs in
- * `execute`. Hook validation occurs at the Template implementation site
- * (`implements Template<C, H, SU>`), not at the resolver method return boundary,
- * so resolver methods only need to return something with `execute`. Any Template
- * with concrete hooks satisfies the return type structurally.
- *
- * **Why `Template<C, any[], BS>` (not `Template<C, [], BS>`):**
- * Both resolve to the same structural shape — `{ execute<T extends BS>... }` —
- * because `CommandHooks<any[], BS> = {}` (the `CommandName` IsAny guard returns
- * `never` for `Cmd = any`, collapsing the mapped type to `{}`). Using `[]`
- * causes TypeScript to follow a recursive evaluation path through
- * `CommandSubjectStrategies` (TS2589). With `any[]`, TypeScript short-circuits
- * at `CommandName<any> = never` before reaching that path.
+ * `execute`. Resolver methods only need to return something structurally
+ * assignable to `Template<C, BS>` — i.e. an object with a matching `execute`.
  *
  * @example
  * // For Command<Person, Building, Result, [Student, Professor]> and BS = Student:
  * // Visit<C, Student> = {
- * //   resolveStudent: (s: Student, o: Readonly<Building>) => Template<C, any[], Student>
+ * //   resolveStudent: (s: Student, o: Readonly<Building>) => Template<C, Student>
  * // }
  */
 type Visit<C extends AnyCommand, BS extends CommandSubjectUnion<C>> = {
   [K in SubjectResolverName<BS>]: (
     subject: BS,
     object: Readonly<CommandObject<C>>,
-  ) => Template<C, any[], BS>;
+  ) => Template<C, BS>;
 };
 
 /*
@@ -454,7 +425,7 @@ type MwExec<O, R, SU> = {
  * a resolver method (`resolveS`) returning a `MiddlewareTemplate`-shaped value, OR declares a
  * REQUIRED `defaultResolver` callable whose returned `execute` covers `S`. The `defaultResolver`
  * branch requires the property to be present (not optional) — a middleware only gets the default
- * escape when it actually declares one (mirrors the `CommandHooks` defaultResolver opt-out).
+ * escape when it actually declares one.
  * `defaultResolver`'s subject parameter is typed to the middleware's `BDS`, so it covers `S` only
  * when `S` was declared defaulted.
  */
@@ -583,10 +554,10 @@ export abstract class Subject {
           readonly defaultResolver: (
             subject: CommandSubjectUnion<C>,
             object: CommandObject<C>,
-          ) => Template<C, any[], CommandSubjectUnion<C>>;
+          ) => Template<C, CommandSubjectUnion<C>>;
         },
     object: CommandObject<C>,
-  ): Template<C, any[], this & BS> {
+  ): Template<C, this & BS> {
     const specificResolver = this.resolverName as SubjectResolverName<this & BS>;
     if (specificResolver in command) {
       return (command as Visit<C, this & BS>)[specificResolver](this, object);
@@ -641,7 +612,7 @@ type MiddlewareElement<
  * A Command represents an operation that can be performed on a set of Subjects.
  * Subclasses must:
  *
- * 1. Declare `readonly commandName` as a string literal (used for hook keying).
+ * 1. Declare `readonly commandName` as a string literal (the command's identity).
  * 2. Implement one resolver method per *resolved* Subject (`BRS`, named after that
  *    Subject's `resolverName`, receiving the Subject and the object, and returning a
  *    Template to execute), and — when any Subject is *defaulted* (`BDS` non-empty) —
@@ -775,7 +746,7 @@ export abstract class Command<
   declare readonly defaultResolver?: <T extends BDS[number]>(
     subject: T,
     object: O,
-  ) => Template<Command<B, O, R, BRS, BDS>, any[], BDS[number]>;
+  ) => Template<Command<B, O, R, BRS, BDS>, BDS[number]>;
 
   // Lazily populated by `_runChain` on the first dispatch. Caches the result of
   // `this.middleware` so that override getters returning array literals allocate
@@ -842,7 +813,6 @@ export abstract class Command<
     type SU = CommandSubjectUnion<Command<B, O, R, BRS, BDS>>;
     const strategy = subject.getCommandStrategy(this, object) as Template<
       Command<B, O, R, BRS, BDS>,
-      any[],
       SU
     >;
     return strategy.execute(subject, object, undefined as never);
@@ -871,7 +841,7 @@ export abstract class Command<
               readonly defaultResolver: (
                 subject: BDS[number],
                 object: O,
-              ) => Template<Command<B, O, R, BRS, BDS>, any[], BDS[number]>;
+              ) => Template<Command<B, O, R, BRS, BDS>, BDS[number]>;
             }) &
       ValidResolverNames<BRS> &
       ValidResolverNames<BDS>,
@@ -885,87 +855,19 @@ export abstract class Command<
   }
 }
 
-/*
- * Maps a tuple of hook Commands to an object type keyed by their `commandName`,
- * enforcing that each hook Command has a resolver method for every Subject in `SU`.
- *
- * For each hook Command `Cmd` in `H`, the property type is the intersection
- * `Cmd & { [K in SU["resolverName"] & string]: any }`:
- * - If `Cmd` has all required resolver methods, the intersection is satisfiable
- *   and the implementing class can assign `new Cmd()` normally.
- * - If `Cmd` is missing any resolver method for a Subject in `SU`, the intersection
- *   is unsatisfiable — the `implements` check fails at the declaration site with
- *   a TS2416 error on the hook property.
- *
- * **Coverage check — intersection, not conditional (on `SU`):** A conditional type
- * `Cmd extends { [K in SU["resolverName"]]: any } ? Cmd : "Error"` is deferred
- * by TypeScript when `SU` is a free type parameter (as in abstract parameterized
- * templates). The intersection avoids deferral: `SU["resolverName"]` is an indexed
- * access type, which TypeScript evaluates using `SU`'s constraint — giving a
- * concrete key union even when `SU` is free.
- *
- * **`defaultResolver` opt-out:** A hook Command that declares `defaultResolver` as a
- * required property handles every Subject at runtime regardless of which resolver methods
- * are explicitly declared. For such Commands the intersection check is bypassed entirely
- * via a conditional on `Cmd` (not on `SU`). Because the extends-clause references only
- * `Cmd` — the mapped-type iteration variable, which is always concrete for a concrete `H`
- * tuple — this conditional is evaluated eagerly and does not defer even when `SU` is free.
- * Optional `defaultResolver?` (inherited from the base `Command` class without override)
- * does NOT satisfy `{ readonly defaultResolver: any }`, so Commands that do not explicitly
- * set it still require full resolver-method coverage.
- *
- * `H extends AnyCommand[]` is the constraint. `SU extends CommandSubjectUnion<H[number]>`
- * bounds `SU` to subjects covered by at least one hook Command — `H[number]` collapses
- * the hook tuple to a union before `CommandSubjectUnion` distributes over it.
- *
- * @example
- * // LogCommand handles [Cat, Dog, Bird] — has resolveCat, resolveDog, resolveBird
- * // CommandHooks<[LogCommand], Cat | Dog>:
- * //   LogCommand & { resolveCat: any; resolveDog: any } — satisfied → { log: LogCommand }
- *
- * // CatOnlyCommand handles [Cat] — has resolveCat only
- * // CommandHooks<[CatOnlyCommand], Cat | Dog>:
- * //   CatOnlyCommand & { resolveCat: any; resolveDog: any } — missing resolveDog → TS2416
- *
- * // LogCommand with `readonly defaultResolver = entry` — handles any Subject at runtime
- * // CommandHooks<[LogCommand], Student | Professor>:
- * //   LogCommand (no coverage check) — satisfied even without resolveStudent/resolveProfessor
- */
-type CommandHooks<H extends AnyCommand[], SU extends CommandSubjectUnion<H[number]>> = {
-  [Cmd in H[number] as CommandName<Cmd>]: Cmd extends { readonly defaultResolver: any }
-    ? Cmd
-    : Cmd & { [K in SU["resolverName"] & string]: any };
-};
-
 // ─── Template ────────────────────────────────────────────────────
 
 /*
  * The strategy type. Defines the contract for executing a Command's
  * operation on a Subject.
  *
- * A Template combines:
- * - `execute(subject, object)` — the execution logic
- * - `CommandHooks<H, SU>` — structural properties referencing other Commands
- *   that `execute` may invoke, with subject coverage enforced at the `implements` site
+ * A Template is a single-method contract: `execute(subject, object)` provides
+ * the execution logic for the Command's operation.
  *
  * ## Generic Parameters
  *
  * - `C` — The Command this Template serves. Determines the object type,
  *         return type, and the full subject union.
- * - `H` — Hook tuple. A list of Command types that this Template's `execute`
- *         method may invoke during execution. Each hook Command appears as a
- *         structural property on the Template, keyed by its `commandName`.
- *         Defaults to `[]` (no hooks).
- *
- *         **Important:** `H` should be *provided* (concrete), not parameterized.
- *         A Template class declares its hook requirements in the `implements`
- *         clause:
- *         ```ts
- *         class MyTemplate implements Template<MyCmd, [AuditCmd, LogCmd]> { ... }
- *         ```
- *         The hooks are part of the Template's contract — they are not chosen
- *         by Strategies.
- *
  * - `SU` — Subject Union. The subset of `C`'s subject union that this Template
  *          handles. Defaults to the full union (`CommandSubjectUnion<C>`).
  *
@@ -973,7 +875,7 @@ type CommandHooks<H extends AnyCommand[], SU extends CommandSubjectUnion<H[numbe
  *          Strategies to narrow which Subjects they handle:
  *          ```ts
  *          abstract class AccessTemplate<SU extends CommandSubjectUnion<AccessCmd>>
- *            implements Template<AccessCmd, [AuditCmd], SU> { ... }
+ *            implements Template<AccessCmd, SU> { ... }
  *
  *          class GrantAccess extends AccessTemplate<Student> { ... }
  *          ```
@@ -988,16 +890,9 @@ type CommandHooks<H extends AnyCommand[], SU extends CommandSubjectUnion<H[numbe
  * **Abstract Template with Strategies:**
  * ```ts
  * abstract class AccessTemplate<SU extends CommandSubjectUnion<AccessCmd>>
- *   implements Template<AccessCmd, [AuditCmd], SU>
+ *   implements Template<AccessCmd, SU>
  * {
- *   // Hook — concrete (shared across Strategies)
- *   readonly audit = new AuditCommand();
- *
- *   // Or abstract — each Strategy provides its own
- *   // abstract readonly audit: AuditCommand;
- *
  *   execute(subject: SU, object: Building): AccessResult {
- *     this.audit.run(subject, { action: "access" });
  *     return this.doAccess(subject, object);
  *   }
  *   protected abstract doAccess(subject: SU, object: Building): AccessResult;
@@ -1017,33 +912,16 @@ type CommandHooks<H extends AnyCommand[], SU extends CommandSubjectUnion<H[numbe
  * }
  * ```
  *
- * **Hook ownership rules:**
- * - Template declares which hooks are required (via `H` parameter)
- * - Hooks can be concrete on the Template (shared) or abstract (Strategy provides)
- * - Strategies may override concrete hooks from the Template
- * - Hooks can also be injected via constructor during strategy resolution
- *   in the Command's resolver method
+ * **Invoking other Commands from `execute`:** hold the other Command as an
+ * ordinary field and call `this.other.run(subject, object)`. TypeScript checks
+ * at the call site that the field Command covers the dispatched subject, so a
+ * coverage gap is a compile error — no dedicated Template machinery is required.
  *
  * **Execute ownership:**
  * - `execute` can be implemented on the Template or left abstract for Strategies
  * - Strategies should exercise caution when overriding a Template's `execute`
  * - The recommended pattern is for the Template to implement `execute` and
  *   delegate to abstract/protected methods that Strategies implement
- *
- * ## Hook Enforcement
- *
- * `CommandHooks<H, SU>` is intersected into the Template type, enforcing two
- * things at the `implements` site:
- *
- * 1. **Presence** — a property must exist for each hook Command, keyed by its
- *    `commandName`. Missing a hook property is a compile error.
- *
- * 2. **Subject coverage** — each hook Command must declare resolver methods for
- *    every Subject in `SU`. The property type is `Cmd & { [K in SU["resolverName"] & string]: any }`;
- *    if `Cmd` is missing any required resolver method, the intersection is unsatisfiable
- *    and the `implements` check fails with TS2416 on the hook property. For example, a
- *    `LogCommand` that only handles `Cat` (declaring only `resolveCat`) cannot satisfy
- *    `Template<C, [LogCommand], Cat | Dog>` because it is missing `resolveDog`.
  *
  * ## Why `execute` (and all callable members) use function property syntax
  *
@@ -1056,42 +934,23 @@ type CommandHooks<H extends AnyCommand[], SU extends CommandSubjectUnion<H[numbe
  * `Runnable`, and the internal default-resolver template types.
  */
 /**
- * The strategy type. Combines an execution contract (`execute`) with structural hook
- * requirements (`CommandHooks<H, SU>`). Use in `implements` clauses on abstract Template
- * classes and concrete Strategy classes.
+ * The strategy type — a single-method execution contract (`execute`). Use in `implements`
+ * clauses on abstract Template classes and concrete Strategy classes.
  *
  * ## Generic Parameters
  *
  * - `C` — The Command this Template serves. Determines `CommandObject<C>` (the object/payload
  *   type), `CommandReturn<C>` (the result type), and the full Subject union.
- * - `H` — Hook tuple (default `[]`). Commands whose `run` method `execute` may call during
- *   execution. Each appears as a structural property on the Template, keyed by `commandName`.
- *   Declare concrete hook types here — hooks are part of the Template's contract, not the
- *   Strategy's choice:
- *   ```ts
- *   class MyTemplate implements Template<MyCmd, [AuditCmd, LogCmd]> { ... }
- *   ```
  * - `SU` — Subject subset (default `CommandSubjectUnion<C>`). The subset of subjects this
  *   Template handles. Parameterize it on the Template class to let Strategies narrow:
  *   ```ts
  *   abstract class AccessTemplate<SU extends CommandSubjectUnion<AccessCmd>>
- *     implements Template<AccessCmd, [AuditCmd], SU> { ... }
+ *     implements Template<AccessCmd, SU> { ... }
  *
  *   class GrantAccess extends AccessTemplate<Student> { ... }
  *   ```
  *   This does not break LSP — a `GrantAccess` is returned only for dispatches that route
  *   Students to it.
- *
- * ## Hook Enforcement
- *
- * `CommandHooks<H, SU>` enforces two things at the `implements` site:
- * 1. **Presence** — a property must exist for each hook Command, keyed by its `commandName`.
- *    Missing one is a compile error.
- * 2. **Subject coverage** — each hook Command must cover every Subject in `SU`. A hook missing
- *    any required resolver method fails the `implements` check with TS2416 on that property.
- *
- * Hook properties can be concrete on the Template (shared across Strategies), abstract
- * (each Strategy provides its own), or injected via the Command's resolver method.
  *
  * ## Why `execute` uses function property syntax
  *
@@ -1103,11 +962,10 @@ type CommandHooks<H extends AnyCommand[], SU extends CommandSubjectUnion<H[numbe
  */
 export type Template<
   C extends AnyCommand,
-  H extends AnyCommand[] = [],
   SU extends CommandSubjectUnion<C> = CommandSubjectUnion<C>,
 > = {
   execute: <T extends SU>(subject: T, object: CommandObject<C>, inner: never) => CommandReturn<C>;
-} & CommandHooks<H, SU>;
+};
 
 /**
  * The Template type for `MiddlewareCommand` resolver methods. Use this as the
@@ -1126,10 +984,10 @@ export type Template<
  *       return result;
  *     },
  *   };
- *   resolveRock(r: Rock, ctx: Ctx): MiddlewareTemplate<TraceMiddleware, [], Rock> {
+ *   resolveRock(r: Rock, ctx: Ctx): MiddlewareTemplate<TraceMiddleware, Rock> {
  *     return this.traceTemplate;
  *   }
- *   resolveGem(g: Gem, ctx: Ctx): MiddlewareTemplate<TraceMiddleware, [], Gem> {
+ *   resolveGem(g: Gem, ctx: Ctx): MiddlewareTemplate<TraceMiddleware, Gem> {
  *     return this.traceTemplate;
  *   }
  * }
@@ -1150,9 +1008,8 @@ export type Template<
  */
 export type MiddlewareTemplate<
   C extends AnyMiddlewareCommand,
-  H extends AnyCommand[] = [],
   SU extends CommandSubjectUnion<C> = CommandSubjectUnion<C>,
-> = Omit<Template<C, H, SU>, "execute"> & {
+> = Omit<Template<C, SU>, "execute"> & {
   execute: <T extends SU>(
     subject: T,
     object: CommandObject<C>,
@@ -1176,7 +1033,7 @@ export type MiddlewareTemplate<
  *   resolveProfessor(p: Professor, b: Readonly<Building>) { return new LogTemplate(); }
  * }
  *
- * class LogTemplate implements MiddlewareTemplate<LogMiddleware, [], Student | Professor> {
+ * class LogTemplate implements MiddlewareTemplate<LogMiddleware, Student | Professor> {
  *   execute(
  *     subject: Student | Professor,
  *     object: Building,
@@ -1251,8 +1108,8 @@ export type MiddlewareTemplate<
  * `undefined as never`); the override declares `continuation: Runnable` (required,
  * no `?`). Bivariance on class methods permits this override (`never extends Runnable`).
  *
- * **`_dispatch`** — The cast from `Template<C, any[], SU>` (3-arg execute with `inner: never`) to
- * `MiddlewareTemplate<MiddlewareCommand<B, O, R, BRS, BDS>, any[], SU>` (3-arg execute with `inner: Runnable`) is
+ * **`_dispatch`** — The cast from `Template<C, SU>` (3-arg execute with `inner: never`) to
+ * `MiddlewareTemplate<MiddlewareCommand<B, O, R, BRS, BDS>, SU>` (3-arg execute with `inner: Runnable`) is
  * required because `getCommandStrategy` returns the base-template form. This is safe because
  * `MiddlewareElement`'s per-subject coverage (enforced at `Command.middleware` assignment)
  * guarantees any registered middleware's resolvers/`defaultResolver` return `MiddlewareTemplate`-compatible values.
@@ -1295,7 +1152,7 @@ export abstract class MiddlewareCommand<
   declare readonly defaultResolver?: <T extends BDS[number]>(
     subject: T,
     object: O,
-  ) => MiddlewareTemplate<MiddlewareCommand<B, O, R, BRS, BDS>, any[], BDS[number]>;
+  ) => MiddlewareTemplate<MiddlewareCommand<B, O, R, BRS, BDS>, BDS[number]>;
 
   /** @internal */
   override run(
@@ -1337,7 +1194,6 @@ export abstract class MiddlewareCommand<
     type SU = CommandSubjectUnion<MiddlewareCommand<B, O, R, BRS, BDS>>;
     const strategy = subject.getCommandStrategy(this, object) as MiddlewareTemplate<
       MiddlewareCommand<B, O, R, BRS, BDS>,
-      any[],
       SU
     >;
     return strategy.execute(subject, object, continuation);
