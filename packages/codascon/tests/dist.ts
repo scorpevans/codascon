@@ -144,9 +144,14 @@ class _HandleRequestWithMiddleware extends Command<object, Ctx, Res, [User, Admi
 /* Correct pattern: let TypeScript infer the type of defaultResolver from the callable.
    defaultResolver is a `(subject, object) => MiddlewareTemplate<C, SU>` — the returned
    object literal satisfies MiddlewareTemplate<C, SU> structurally. execute must be
-   generic (<T extends SU>) to match the required shape. */
+   generic (<T extends SU>) to match the required shape.
 
-class _AuthnMiddlewareDefault extends MiddlewareCommand<object, Ctx, Res, [User, Admin]> {
+   A catch-all middleware DECLARES every subject defaulted (BRS = [], BDS = [User, Admin]).
+   Registration coverage credits defaultResolver only for subjects in BDS — a widened
+   defaultResolver signature on a middleware that merely lists subjects in BRS is not
+   registerable coverage. */
+
+class _AuthnMiddlewareDefault extends MiddlewareCommand<object, Ctx, Res, [], [User, Admin]> {
   readonly commandName = "authnDefault" as const;
   override readonly defaultResolver = (subject: User | Admin, object: Ctx) => ({
     execute: <T extends User | Admin>(_s: T, _o: Ctx, inner: Runnable<T, Ctx, Res>) =>
@@ -192,4 +197,27 @@ class _HandleRequestWithDefault extends Command<object, Ctx, Res, [User, Admin]>
   ) => Template<_HandleRequestWithDefault, User | Admin> = (subject, object) => ({
     execute: (_s: User | Admin, _o: Ctx): Res => ({ status: 200, body: "default" }),
   });
+}
+
+// ─── §CP16: catch-all middleware registration (declared-defaulted coverage) ───
+
+/* Registration coverage per host Subject S: the middleware either implements S's resolver
+   method, or DECLARED S defaulted (BDS — checked via the declaredDefaultedSubjects phantom)
+   and assigned defaultResolver. A catch-all middleware therefore registers by declaring the
+   host's whole roster in BDS (§CP13's _AuthnMiddlewareDefault). This pins the published
+   surface: the phantom must survive in dist/index.d.ts for the map demand to be satisfiable
+   by consumers. */
+
+class _HandleRequestWithCatchAllMw extends Command<object, Ctx, Res, [User, Admin]> {
+  readonly commandName = "handleRequestWithCatchAllMw" as const;
+  private readonly mwDefault = new _AuthnMiddlewareDefault();
+  override get middleware() {
+    return [this.mwDefault]; // covers User and Admin via declared BDS — must compile
+  }
+  resolveUser(_u: User, _c: Readonly<Ctx>): Template<_HandleRequestWithCatchAllMw, User> {
+    return { execute: (_s, _o) => ({ status: 200, body: "user" }) };
+  }
+  resolveAdmin(_a: Admin, _c: Readonly<Ctx>): Template<_HandleRequestWithCatchAllMw, Admin> {
+    return { execute: (_s, _o) => ({ status: 200, body: "admin" }) };
+  }
 }

@@ -327,6 +327,15 @@ class CheckoutCommand extends Command<Person, Equipment, CheckoutResult, [Studen
   middleware via `Command.middleware`.
 - **Domain-wide middleware**: override `get middleware()` in a shared base class; subclasses compose
   with `[...super.middleware, mw]`.
+- **Registration checks the partition, per host Subject**: a middleware covers a subject either by
+  implementing its resolver method (`BRS`) or by _declaring_ it defaulted (`BDS`) and assigning
+  `defaultResolver`. Default-covering a subject the middleware did not declare defaulted is a
+  registration error naming the missing resolver method (e.g. `Property 'resolveCat' is missing in
+type '{ resolveBird: "resolveBird" }'`) — merely widening `defaultResolver`'s subject parameter
+  is not coverage. For a catch-all middleware, declare the host's whole roster in `BDS`
+  (e.g. `MiddlewareCommand<Person, Ctx, Res, [], [Student, Professor]>`).
+  **Never satisfy a middleware coverage error by widening `defaultResolver`** — implement the named
+  resolver method, or declare the subject in the middleware's `BDS`.
 
 ### Run
 

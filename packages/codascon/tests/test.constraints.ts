@@ -770,6 +770,132 @@ describe("§14 compile-time constraint tests", () => {
   void _mc7Cmd;
 }
 
+// §MC8 — Partition honesty at registration. A middleware's defaultResolver covers a host
+// Subject ONLY when the middleware DECLARED that subject defaulted (BDS): CoverOne's default
+// branch demands the `declaredDefaultedSubjects` phantom map at the host subject, so a merely
+// WIDENED defaultResolver signature no longer absorbs undeclared subjects, and the rejection
+// names the missing resolver method (captured 2026-07-03, TS 5.9.3):
+//   Types of property 'declaredDefaultedSubjects' are incompatible.
+//     Property 'resolveGem' is missing in type '{}' but required in type
+//     '{ resolveGem: "resolveGem"; }'.
+{
+  // §MC8a — Sneaky: Gem ∈ BRS with resolveGem omitted, BDS = []. The widened defaultResolver
+  // satisfies the branch's function member contravariantly, but declaredDefaultedSubjects = {}
+  // fails the map demand — registration rejected.
+  class SneakyWidenedMw extends MiddlewareCommand<object, Ctx, Res, [Rock, Gem]> {
+    readonly commandName = "sneakyWidenedMw" as const;
+    resolveRock(_: Rock, __: Readonly<Ctx>): MiddlewareTemplate<SneakyWidenedMw, Rock> {
+      return { execute: (s, o, inner) => inner.run(s, o) };
+    }
+    override readonly defaultResolver = (subject: Rock | Gem, object: Ctx) => ({
+      execute: <T extends Rock | Gem>(s: T, o: Ctx, inner: Runnable<T, Ctx, Res>) =>
+        inner.run(s, o),
+    });
+  }
+  class _mc8aCmd extends MeasureCommand {
+    // @ts-expect-error — Gem is claimed resolved (BRS) but resolveGem is missing; the widened
+    // default covers no subject the middleware did not declare defaulted
+    override get middleware() {
+      return [new SneakyWidenedMw()];
+    }
+  }
+  void _mc8aCmd;
+
+  // §MC8b — Sneaky with a non-empty BDS: Dog is declared defaulted, but the host subject Gem
+  // is not (Gem ∈ BRS, resolver missing). declaredDefaultedSubjects = { resolveDog } lacks
+  // resolveGem — registration rejected.
+  class SneakyOtherDefaultMw extends MiddlewareCommand<object, Ctx, Res, [Rock, Gem], [Dog]> {
+    readonly commandName = "sneakyOtherDefaultMw" as const;
+    resolveRock(_: Rock, __: Readonly<Ctx>): MiddlewareTemplate<SneakyOtherDefaultMw, Rock> {
+      return { execute: (s, o, inner) => inner.run(s, o) };
+    }
+    override readonly defaultResolver = (subject: Rock | Gem | Dog, object: Ctx) => ({
+      execute: <T extends Rock | Gem | Dog>(s: T, o: Ctx, inner: Runnable<T, Ctx, Res>) =>
+        inner.run(s, o),
+    });
+  }
+  class _mc8bCmd extends MeasureCommand {
+    // @ts-expect-error — Gem was not declared defaulted (BDS = [Dog]); widening the default
+    // signature to include Gem does not register it
+    override get middleware() {
+      return [new SneakyOtherDefaultMw()];
+    }
+  }
+  void _mc8bCmd;
+
+  // §MC8c — Strict-subset roster: the middleware's whole roster is [Rock]; the host also
+  // dispatches Gem. Pre-hardening this was silently absorbed by the widened default (the
+  // roster-superset rule was unenforced for defaulted absorption); now rejected.
+  class SubsetRosterMw extends MiddlewareCommand<object, Ctx, Res, [Rock]> {
+    readonly commandName = "subsetRosterMw" as const;
+    resolveRock(_: Rock, __: Readonly<Ctx>): MiddlewareTemplate<SubsetRosterMw, Rock> {
+      return { execute: (s, o, inner) => inner.run(s, o) };
+    }
+    override readonly defaultResolver = (subject: Rock | Gem, object: Ctx) => ({
+      execute: <T extends Rock | Gem>(s: T, o: Ctx, inner: Runnable<T, Ctx, Res>) =>
+        inner.run(s, o),
+    });
+  }
+  class _mc8cCmd extends MeasureCommand {
+    // @ts-expect-error — Gem is outside the middleware's declared roster entirely
+    override get middleware() {
+      return [new SubsetRosterMw()];
+    }
+  }
+  void _mc8cCmd;
+
+  // §MC8d — Declared-but-no-default: Gem IS declared defaulted, but defaultResolver was never
+  // assigned. The map demand passes; the branch's defaultResolver member rejects (its absence
+  // would crash at runtime when Gem dispatches through the chain). Error tail:
+  //   Type 'undefined' is not assignable to type '(subject: Gem, …) => …'.
+  class DeclaredNoDefaultMw extends MiddlewareCommand<object, Ctx, Res, [Rock], [Gem]> {
+    readonly commandName = "declaredNoDefaultMw" as const;
+    resolveRock(_: Rock, __: Readonly<Ctx>): MiddlewareTemplate<DeclaredNoDefaultMw, Rock> {
+      return { execute: (s, o, inner) => inner.run(s, o) };
+    }
+  }
+  class _mc8dCmd extends MeasureCommand {
+    // @ts-expect-error — declaring Gem defaulted without assigning defaultResolver is not coverage
+    override get middleware() {
+      return [new DeclaredNoDefaultMw()];
+    }
+  }
+  void _mc8dCmd;
+
+  // §MC8e — Catch-all by DECLARATION (the honest replacement for the old widened-default
+  // pattern): every host subject declared defaulted (BRS = [], BDS = [Rock, Gem]) plus a
+  // defaultResolver — registers via the map demand. Must compile.
+  class CatchAllMw extends MiddlewareCommand<object, Ctx, Res, [], [Rock, Gem]> {
+    readonly commandName = "catchAllMw" as const;
+    readonly defaultResolver = (subject: Rock | Gem, object: Ctx) => ({
+      execute: <T extends Rock | Gem>(s: T, o: Ctx, inner: Runnable<T, Ctx, Res>) =>
+        inner.run(s, o),
+    });
+  }
+  class _mc8eCmd extends MeasureCommand {
+    override get middleware() {
+      return [new CatchAllMw()]; // all host subjects declared defaulted — must compile
+    }
+  }
+  void _mc8eCmd;
+
+  // §MC8f — Complete middleware + harmlessly widened default (the 14j9 shape) REGISTERED:
+  // the resolver branch of CoverOne wins for every host subject, so the widened default on a
+  // fully-resolved middleware remains legal at registration. Must compile.
+  class CompleteWidenedTrace extends TraceMiddleware {
+    override readonly defaultResolver = (subject: Rock | Gem, object: Ctx) => ({
+      execute: <T extends Rock | Gem>(s: T, o: Ctx, inner: Runnable<T, Ctx, Res>) =>
+        inner.run(s, o),
+    });
+  }
+  class _mc8fCmd extends MeasureCommand {
+    override get middleware() {
+      return [new CompleteWidenedTrace("t", [])]; // resolver branch covers all — must compile
+    }
+  }
+  void _mc8fCmd;
+}
+
 describe("§MC middleware compile-time constraints", () => {
   it("MC1: MiddlewareCommand missing resolver makes its own run() uncallable", () => void 0);
   it("MC1b: complete MiddlewareCommand run() is still uncallable — MiddlewareTemplate (3-arg) incompatible with CommandSubjectStrategies (2-arg) this-constraint", () =>
@@ -783,6 +909,16 @@ describe("§MC middleware compile-time constraints", () => {
     void 0);
   it("MC7: MiddlewareCommand omitting a resolved subject's resolver (no covering default) is unregisterable", () =>
     void 0);
+  it("MC8a: widened defaultResolver does not absorb an undeclared subject (BDS = [])", () =>
+    void 0);
+  it("MC8b: widened defaultResolver does not absorb a subject outside a non-empty BDS", () =>
+    void 0);
+  it("MC8c: middleware whose roster is a strict subset of the host's is unregisterable", () =>
+    void 0);
+  it("MC8d: declaring a subject defaulted without assigning defaultResolver is not coverage", () =>
+    void 0);
+  it("MC8e: catch-all middleware (all host subjects declared in BDS) registers", () => void 0);
+  it("MC8f: complete middleware with harmlessly widened default still registers", () => void 0);
 
   it("14j5: MiddlewareCommand.run() is always uncallable (this: never)", () =>
     // Moved to src.check.ts — depends on @internal MiddlewareCommand.run() this: never
