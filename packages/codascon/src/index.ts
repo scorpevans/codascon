@@ -5,28 +5,12 @@
  *
  * ## Core Concepts
  *
- * **Subject** — An entity that participates in double dispatch. Each Subject
- * declares a unique `resolverName` string literal (e.g. `"resolveStudent"`) which
- * the framework uses to route dispatch to the correct resolver method on a Command.
- * Subjects extend the abstract `Subject` base class.
- *
- * **Command** — An operation that can be performed on Subjects. A Command
- * declares resolver methods — one per Subject in its subject union — each named
- * after that Subject's `resolverName`. The resolver method receives the Subject and
- * the operation's object (context/payload), inspects both, and returns a
- * Template (strategy) to execute. Commands extend the abstract `Command` base
- * class, which provides the `run` method that orchestrates dispatch.
- *
- * **Template** — The strategy interface. A Template declares an `execute`
- * method. In client code, Templates are typically implemented as abstract
- * classes, with concrete Strategies extending them.
- *
- * **MiddlewareCommand** — A Command subclass that intercepts dispatch.
- * Middleware receives the subject, object, and `inner` (a `Runnable` representing
- * the next step in the chain), and can run logic before and after calling
- * `inner.run()`. Registered at the command level via `Command.middleware`:
- * wraps the full dispatch cycle — resolver method selection and execute —
- * for every Subject. The first element in the array is the outermost layer.
+ * **Subject** — an entity in double dispatch; declares a string-literal `resolverName`
+ * routing key. **Command** — an operation over Subjects; one resolver method per resolved
+ * Subject selects a Template; `run` orchestrates dispatch. **Template** — the strategy
+ * contract (`execute`). **MiddlewareCommand** — a Command that intercepts dispatch,
+ * registered via `Command.middleware`; receives `inner` (the chain continuation).
+ * Full concept documentation lives on each exported declaration's JSDoc.
  *
  * ## Dispatch Flow
  *
@@ -81,53 +65,14 @@
  *   invisible to that intersection — are caught by the literal-level roster scan
  *   (`DuplicateResolverNames`), which makes every `run` call fail naming the
  *   duplicated literal.
- *
- * ## Client Patterns
- *
- * **Template as abstract class with Strategies:**
- * ```ts
- * abstract class AccessTemplate<SU extends CommandSubjectUnion<AccessCommand>>
- *   implements Template<AccessCommand, SU>
- * {
- *   execute(subject: SU, object: Building): AccessResult {
- *     return this.doAccess(subject, object);
- *   }
- *
- *   protected abstract doAccess(subject: SU, object: Building): AccessResult;
- * }
- *
- * class GrantAccess extends AccessTemplate<Student> {
- *   protected doAccess(s: Student, b: Building) { return { granted: true }; }
- * }
- * ```
- *
- * **SU parameterization:**
- * A Template can parameterize its SU (`T<SU extends ...>`), allowing Strategies
- * to narrow which Subjects they handle. This does not break LSP — a
- * `GrantAccess extends AccessTemplate<Student>` is a valid strategy for any
- * dispatch that routes Students to it.
- *
- * **Async support:**
- * Set `R = Promise<Result>` on the Command. Resolver methods (strategy selection)
- * remain synchronous; only `execute` returns the Promise.
  */
 
 // ─── Type Utilities (exported) ───────────────────────────────────
 
 /*
- * The minimal interface required to invoke a middleware continuation.
- *
- * Declare `inner` as `Runnable<T, O, R>` (where T is the same type parameter as
- * `execute`'s `subject: T`) rather than as the full Command type. `Runnable` accurately
- * describes the only safe operation on `inner`: calling `run()`. The framework passes
- * a `Chain` object (not a real Command instance) as `inner` at runtime;
- * typing it as the full Command would allow clients to call methods that
- * do not exist on the Chain, compiling but crashing at runtime.
- *
- * @example
- * execute<T extends Rock>(subject: T, object: Ctx, inner: Runnable<T, Ctx, Res>): Res {
- *   return inner.run(subject, object);
- * }
+ * Why not the full Command type: the framework passes a plain chain object (not a real
+ * Command instance) as `inner` at runtime. Typing `inner` as the full Command would let
+ * clients call methods that do not exist on the chain object — compiling but crashing.
  */
 /**
  * Minimal continuation interface for middleware `execute` methods. Declare `inner` as
@@ -146,6 +91,9 @@ type WidenedResolverNameError =
 
 type DuplicateResolverNameError =
   "duplicate resolverName in the Subject roster. Fix: give every Subject a unique resolverName — convention: resolve<ClassName>";
+
+type WidenedCommandNameError =
+  "commandName must be a literal. Fix: readonly commandName = 'myCommand' as const";
 
 /*
  * Extracts the `resolverName` string literal type from a Subject.
@@ -267,9 +215,6 @@ export type CommandBase<C> = C extends CommandSignature<infer B, any, any, any, 
  * class FeedCmd extends Command<...> { readonly commandName = "feed" as const; }
  * type T = CommandName<FeedCmd>;  // "feed"
  */
-type WidenedCommandNameError =
-  "commandName must be a literal. Fix: readonly commandName = 'myCommand' as const";
-
 /** Extracts the `commandName` string literal type from a Command. Returns a descriptive error string for non-literal `commandName`, `never` for absent `commandName` or `any`. */
 export type CommandName<C> =
   // IsAny guard: when C is `any`, return `never` so mapped types keyed by CommandName<Cmd>
@@ -389,10 +334,10 @@ type UnionToIntersection<U> = (U extends any ? (k: U) => void : never) extends (
  * from `Visit<C, SU>`. The result is an object type with one method per Subject,
  * each correctly typed to its specific Subject (not the full union).
  *
- * `REQ` defaults to the full union (`CommandSubjectUnion<C>`) — the original
- * full-coverage behaviour. `Command.run()` passes `CommandResolvedSubjects<C>`
- * instead, so only the *resolved* half of the partition requires resolver
- * methods; the *defaulted* half is handled by `defaultResolver`.
+ * `REQ` is the subset of the union that must be covered by resolver methods:
+ * `Command.run()` passes `CommandResolvedSubjects<C>`, so only the *resolved*
+ * half of the partition requires them; the *defaulted* half is handled by
+ * `defaultResolver`.
  *
  * Duplicate `resolverName` values cause TypeScript to intersect the conflicting
  * method signatures for the shared key, making the method unimplementable.
@@ -402,15 +347,12 @@ type UnionToIntersection<U> = (U extends any ? (k: U) => void : never) extends (
  *
  * @example
  * // For Command<Person, Building, Result, [Student, Professor]> (REQ = Student | Professor):
- * // CommandSubjectStrategies<C> = {
+ * // CommandSubjectStrategies<C, Student | Professor> = {
  * //   resolveStudent: (s: Student, o: Readonly<Building>) => Template<...>;
  * //   resolveProfessor: (s: Professor, o: Readonly<Building>) => Template<...>;
  * // }
  */
-type CommandSubjectStrategies<
-  C extends AnyCommand,
-  REQ extends CommandSubjectUnion<C> = CommandSubjectUnion<C>,
-> = {
+type CommandSubjectStrategies<C extends AnyCommand, REQ extends CommandSubjectUnion<C>> = {
   [SU in REQ as SubjectResolverName<SU>]: Visit<C, SU>[SubjectResolverName<SU>];
 };
 
@@ -507,35 +449,32 @@ type ValidResolverNames<BSL extends unknown[]> = UnionToIntersection<
  * dispatches to a wrong-typed resolver at runtime. Comparing the literals
  * themselves catches duplicates regardless of the Subjects' structure.
  *
+ * `SameResolverLiteral` is the pairwise core: mutual `extends` between the two
+ * literals (i.e. equality), yielding the duplicated literal, with `never` for
+ * non-literal resolverNames (those are `ValidResolverNames`' concern).
  * `DupWithin` scans one tuple against itself (`J extends K` skips the
  * self-pair); `DupBetween` scans the resolved half against the defaulted half.
  * The halves must stay separate tuples: spreading `[...BRS, ...BDS]` in a
  * signature position widens the result to its array constraint, and a widened
  * array has no element pairs left to scan.
  */
+type SameResolverLiteral<X, Y> = [SubjectResolverName<X>] extends [never]
+  ? never
+  : [SubjectResolverName<X>] extends [SubjectResolverName<Y>]
+    ? [SubjectResolverName<Y>] extends [SubjectResolverName<X>]
+      ? SubjectResolverName<X> & string
+      : never
+    : never;
+
 type DupWithin<T extends unknown[]> = {
   [K in keyof T]: {
-    [J in keyof T]: J extends K
-      ? never
-      : [SubjectResolverName<T[K]>] extends [never]
-        ? never
-        : [SubjectResolverName<T[K]>] extends [SubjectResolverName<T[J]>]
-          ? [SubjectResolverName<T[J]>] extends [SubjectResolverName<T[K]>]
-            ? SubjectResolverName<T[K]> & string
-            : never
-          : never;
+    [J in keyof T]: J extends K ? never : SameResolverLiteral<T[K], T[J]>;
   }[number];
 }[number];
 
 type DupBetween<A extends unknown[], B extends unknown[]> = {
   [K in keyof A]: {
-    [J in keyof B]: [SubjectResolverName<A[K]>] extends [never]
-      ? never
-      : [SubjectResolverName<A[K]>] extends [SubjectResolverName<B[J]>]
-        ? [SubjectResolverName<B[J]>] extends [SubjectResolverName<A[K]>]
-          ? SubjectResolverName<A[K]> & string
-          : never
-        : never;
+    [J in keyof B]: SameResolverLiteral<A[K], B[J]>;
   }[number];
 }[number];
 
@@ -556,55 +495,23 @@ type DuplicateResolverNames<BRS extends unknown[], BDS extends unknown[]> = 0 ex
 /*
  * Abstract base class for all Subjects.
  *
- * A Subject is an entity that participates in double dispatch. Each Subject
- * subclass must declare a `resolverName` as a string literal, which serves as
- * the key for the corresponding resolver method on Commands.
- *
- * ## The `resolverName` Convention
- *
- * By convention, `resolverName` should be prefixed with `"resolve"`:
- * ```ts
- * readonly resolverName = "resolveStudent" as const;
- * ```
- *
- * The `resolverName` must be:
- * - A string literal type (not the wide `string` type) — enforced by
- *   `SubjectResolverName<S>` which returns `never` for non-literals, silently
- *   dropping the resolver method requirement from `CommandSubjectStrategies`.
- *   `ValidResolverNames` separately makes `run` uncallable with a
- *   descriptive error.
- * - Unique across all Subjects used within the same Command's subject union —
- *   duplicates cause `CommandSubjectStrategies` to intersect the conflicting
- *   method signatures, making the resolver method unimplementable.
+ * A Subject is an entity that participates in double dispatch. Each subclass declares a
+ * string-literal `resolverName` — the key of the resolver method a Command implements for
+ * it (convention: `"resolve" + ClassName`). Literalness, uniqueness, and the reserved-name
+ * rule are enforced at the `run()` call site by `SubjectResolverName`,
+ * `CommandSubjectStrategies`, `ValidResolverNames`, and `DuplicateResolverNames` — see
+ * those types.
  *
  * ## The `getCommandStrategy` Method
  *
- * This method performs the Subject's half of double dispatch. When
- * `command.run(subject, object)` is called, it delegates to
- * `subject.getCommandStrategy(command, object)`, which looks up
- * `command[this.resolverName]` and invokes it. If the specific resolver
- * method is absent (the Command assigns `defaultResolver` instead),
- * `defaultResolver` is called with `(this, object)` and its returned Template is used.
- *
- * Both the specific resolver call (`command[methodName](this, object)`) and the
- * `defaultResolver(this, object)` call preserve the `this` binding on the Command,
- * allowing resolver methods to access Command instance state via `this`.
- *
- * The `this` parameter constraint (`this & BS`) ensures the Subject
- * is part of the Command's subject union. This is automatically satisfied
- * during normal dispatch.
- *
- * `getCommandStrategy` is called by `Command._dispatch()` — not intended for
- * direct use by consumers.
- *
- * @example
- * class Student extends Subject {
- *   readonly resolverName = "resolveStudent" as const;
- *   constructor(
- *     public readonly name: string,
- *     public readonly department: string
- *   ) { super(); }
- * }
+ * Performs the Subject's half of double dispatch: `command.run(subject, object)` delegates
+ * to `subject.getCommandStrategy(command, object)`, which invokes
+ * `command[this.resolverName](this, object)` — falling back to
+ * `command.defaultResolver(this, object)` when the specific resolver method is absent.
+ * Both calls preserve the `this` binding on the Command, so resolver methods can access
+ * Command instance state. The `this & BS` parameter constraint ties the Subject to the
+ * Command's subject union; it is automatically satisfied during normal dispatch. Called by
+ * `Command._dispatch()` — not intended for direct use by consumers.
  */
 /**
  * Abstract base class for Subjects. Declare `readonly resolverName` as a string literal
@@ -963,80 +870,12 @@ export abstract class Command<
 // ─── Template ────────────────────────────────────────────────────
 
 /*
- * The strategy type. Defines the contract for executing a Command's
- * operation on a Subject.
- *
- * A Template is a single-method contract: `execute(subject, object)` provides
- * the execution logic for the Command's operation.
- *
- * ## Generic Parameters
- *
- * - `C` — The Command this Template serves. Determines the object type,
- *         return type, and the full subject union.
- * - `SU` — Subject Union. The subset of `C`'s subject union that this Template
- *          handles. Defaults to the full union (`CommandSubjectUnion<C>`).
- *
- *          **This CAN be parameterized** on the Template class, allowing
- *          Strategies to narrow which Subjects they handle:
- *          ```ts
- *          abstract class AccessTemplate<SU extends CommandSubjectUnion<AccessCmd>>
- *            implements Template<AccessCmd, SU> { ... }
- *
- *          class GrantAccess extends AccessTemplate<Student> { ... }
- *          ```
- *          This does not break LSP — a `GrantAccess` is returned only for
- *          dispatches that route Students to it.
- *
- * ## Client Implementation Patterns
- *
- * Templates are typically implemented as abstract classes when Strategies are
- * needed, or as concrete classes when they serve as both Template and Strategy.
- *
- * **Abstract Template with Strategies:**
- * ```ts
- * abstract class AccessTemplate<SU extends CommandSubjectUnion<AccessCmd>>
- *   implements Template<AccessCmd, SU>
- * {
- *   execute(subject: SU, object: Building): AccessResult {
- *     return this.doAccess(subject, object);
- *   }
- *   protected abstract doAccess(subject: SU, object: Building): AccessResult;
- * }
- *
- * class GrantAccess extends AccessTemplate<Student> {
- *   protected doAccess(s: Student, b: Building) { return { granted: true }; }
- * }
- * ```
- *
- * **Concrete Template (no Strategies):**
- * ```ts
- * class DenyAccess implements Template<AccessCmd> {
- *   execute(subject: CommandSubjectUnion<AccessCmd>, object: Building): AccessResult {
- *     return { granted: false, reason: "Access denied" };
- *   }
- * }
- * ```
- *
- * **Invoking other Commands from `execute`:** hold the other Command as an
- * ordinary field and call `this.other.run(subject, object)`. TypeScript checks
- * at the call site that the field Command covers the dispatched subject, so a
- * coverage gap is a compile error — no dedicated Template machinery is required.
- *
- * **Execute ownership:**
- * - `execute` can be implemented on the Template or left abstract for Strategies
- * - Strategies should exercise caution when overriding a Template's `execute`
- * - The recommended pattern is for the Template to implement `execute` and
- *   delegate to abstract/protected methods that Strategies implement
- *
- * ## Why `execute` (and all callable members) use function property syntax
- *
- * `execute: (...) => R` (function property) rather than `execute(...): R` (shorthand
- * method). TypeScript applies bivariant parameter checking to shorthand methods even under
- * `strictFunctionTypes`: an implementation can silently narrow `object` to a stricter type
- * than the interface declares, making it uncallable with valid inputs. Function property
- * syntax triggers strict (contravariant) checking — a narrower `object` is rejected at the
- * `implements` site with TS2416. The same pattern is applied to `MiddlewareTemplate`,
- * `Runnable`, and the internal default-resolver template types.
+ * Execute ownership: `execute` can be implemented on the Template or left abstract for
+ * Strategies. The recommended pattern is for the Template to implement `execute` and
+ * delegate to abstract/protected methods that Strategies implement; Strategies should
+ * exercise caution when overriding a Template's `execute`. The function-property syntax
+ * used for `execute` here also applies to `MiddlewareTemplate` and `Runnable` — see the
+ * shipped JSDoc below for the rationale.
  */
 /**
  * The strategy type — a single-method execution contract (`execute`). Use in `implements`
@@ -1056,6 +895,21 @@ export abstract class Command<
  *   ```
  *   This does not break LSP — a `GrantAccess` is returned only for dispatches that route
  *   Students to it.
+ *
+ * ## The `inner: never` third parameter
+ *
+ * Implementations omit it — declare `execute(subject, object)`; TypeScript's
+ * fewer-parameters rule accepts the two-argument form. The parameter exists so dispatch is
+ * uniformly three-argument and so `MiddlewareTemplate` — whose `execute` requires a
+ * `Runnable` continuation in this slot — remains a subtype of `Template` (parameter
+ * contravariance over `never`). Never pass a value for it.
+ *
+ * ## Invoking other Commands from `execute`
+ *
+ * Hold the other Command as an ordinary field and call `this.other.run(subject, object)`.
+ * TypeScript checks at the call site that the field's Command covers the dispatched
+ * subject, so a coverage gap is a compile error — no dedicated Template machinery is
+ * required.
  *
  * ## Why `execute` uses function property syntax
  *
