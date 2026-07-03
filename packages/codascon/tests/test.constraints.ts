@@ -538,6 +538,60 @@ describe("§11 type-level assertions", () => {
   };
 }
 
+// ── 14i2. Duplicate resolverName — structurally IDENTICAL subjects ─
+//
+// §14i's impossible-intersection only fires when the duplicated Subjects differ
+// structurally. Structurally identical duplicates intersect to a satisfiable
+// handler type, so without further checking they would compile and dispatch to a
+// wrong-typed resolver at runtime. The literal-level guard on run()'s subject
+// parameter rejects them: the roster scan is independent of the Subjects'
+// structure.
+
+{
+  class SameTwinA extends Subject {
+    readonly resolverName = "resolveTwin" as const;
+    constructor(public readonly value: number) {
+      super();
+    }
+  }
+  // Identical shape to SameTwinA — indistinguishable structurally.
+  class SameTwinB extends Subject {
+    readonly resolverName = "resolveTwin" as const;
+    constructor(public readonly value: number) {
+      super();
+    }
+  }
+  class IdenticalDupCommand extends Command<object, string, string, [SameTwinA, SameTwinB]> {
+    readonly commandName = "identicalDup" as const;
+    resolveTwin(_s: SameTwinA, _o: string): Template<IdenticalDupCommand, SameTwinA> {
+      return { execute: (s: SameTwinA): string => String(s.value) };
+    }
+  }
+  const cmd = new IdenticalDupCommand();
+  const _14i2 = () => {
+    // @ts-expect-error — duplicate resolverName in the roster: run()'s subject
+    // parameter is intersected with the error-keyed guard naming "resolveTwin".
+    cmd.run(new SameTwinA(1), "test");
+  };
+}
+
+// ── 14j6. MiddlewareCommand.run() uncallable on the DIST surface ─
+//
+// This file compiles against dist/index.d.ts, so this proof pins the published
+// surface: the run(this: never) override must survive into the d.ts. If it is
+// stripped (e.g. by marking the override with the JSDoc internal tag), consumers
+// inherit the callable base Command.run, this directive goes unused, and
+// typecheck fails.
+
+{
+  const mw = new TraceMiddleware("dist", []);
+  const _14j6 = () => {
+    // @ts-expect-error — MiddlewareCommand.run() declares `this: never` in the
+    // published d.ts; direct invocation is a compile error for consumers too.
+    mw.run(new Rock(1), { factor: 1 });
+  };
+}
+
 describe("§14 compile-time constraint tests", () => {
   // All constraints are verified at compile time by tsc --build (which includes
   // core.test.ts via tsconfig.json include: ["src"]). Each @ts-expect-error
@@ -551,6 +605,8 @@ describe("§14 compile-time constraint tests", () => {
   it("14g: wrong object type in execute rejected at call site", () => void 0);
   it("14h: non-Subject in CSU tuple rejected", () => void 0);
   it("14i: duplicate resolverName — conflicting handlers rejected", () => void 0);
+  it("14i2: duplicate resolverName on structurally identical subjects rejected", () => void 0);
+  it("14j6: MiddlewareCommand.run uncallable on the dist surface", () => void 0);
 
   it("14j: resolver method returning wrong-SU template rejected at call site", () => {
     // A resolver method declared to return Template<C, Dog> must return a Template

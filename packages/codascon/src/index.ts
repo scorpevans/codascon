@@ -74,11 +74,13 @@
  *   omitted from `CommandSubjectStrategies` — and `ValidResolverNames`
  *   makes `run` uncallable with a descriptive error property name.
  *
- * - **Duplicate resolverName detection**: If two Subjects in the same Command's
- *   union share a `resolverName`, `CommandSubjectStrategies` produces two entries
- *   with the same key; TypeScript intersects them into an impossible method
- *   signature (e.g. `(s: Dog) => ... & (s: Cat) => ...`), making the visit
- *   method unimplementable.
+ * - **Duplicate resolverName detection**: Two Subjects sharing a `resolverName`
+ *   are rejected by two complementary checks. Structurally distinct duplicates
+ *   collide as mapped keys in `CommandSubjectStrategies`, intersecting into an
+ *   unimplementable method signature. Structurally identical duplicates —
+ *   invisible to that intersection — are caught by the literal-level roster scan
+ *   (`DuplicateResolverNames`), which makes every `run` call fail naming the
+ *   duplicated literal.
  *
  * ## Client Patterns
  *
@@ -141,6 +143,9 @@ type ReservedResolverNameError =
 
 type WidenedResolverNameError =
   "resolverName must be a literal. Fix: readonly resolverName = 'resolveFoo' as const";
+
+type DuplicateResolverNameError =
+  "duplicate resolverName in the Subject roster. Fix: give every Subject a unique resolverName — convention: resolve<ClassName>";
 
 /*
  * Extracts the `resolverName` string literal type from a Subject.
@@ -478,6 +483,61 @@ type ValidResolverNames<BSL extends unknown[]> = UnionToIntersection<
         : unknown;
   }[number]
 >;
+
+/*
+ * Pairwise duplicate scan over the Subject roster's `resolverName` literals.
+ * Returns the duplicated literal(s), or `never` for a duplicate-free roster.
+ *
+ * Complements the duplicate detection in `CommandSubjectStrategies`: its
+ * mapped-key collision only rejects duplicates whose Subjects differ
+ * structurally — for two structurally identical Subjects the colliding handler
+ * signatures intersect to a satisfiable type, so the Command compiles and
+ * dispatches to a wrong-typed resolver at runtime. Comparing the literals
+ * themselves catches duplicates regardless of the Subjects' structure.
+ *
+ * `DupWithin` scans one tuple against itself (`J extends K` skips the
+ * self-pair); `DupBetween` scans the resolved half against the defaulted half.
+ * The halves must stay separate tuples: spreading `[...BRS, ...BDS]` in a
+ * signature position widens the result to its array constraint, and a widened
+ * array has no element pairs left to scan.
+ */
+type DupWithin<T extends unknown[]> = {
+  [K in keyof T]: {
+    [J in keyof T]: J extends K
+      ? never
+      : [SubjectResolverName<T[K]>] extends [never]
+        ? never
+        : [SubjectResolverName<T[K]>] extends [SubjectResolverName<T[J]>]
+          ? [SubjectResolverName<T[J]>] extends [SubjectResolverName<T[K]>]
+            ? SubjectResolverName<T[K]> & string
+            : never
+          : never;
+  }[number];
+}[number];
+
+type DupBetween<A extends unknown[], B extends unknown[]> = {
+  [K in keyof A]: {
+    [J in keyof B]: [SubjectResolverName<A[K]>] extends [never]
+      ? never
+      : [SubjectResolverName<A[K]>] extends [SubjectResolverName<B[J]>]
+        ? [SubjectResolverName<B[J]>] extends [SubjectResolverName<A[K]>]
+          ? SubjectResolverName<A[K]> & string
+          : never
+        : never;
+  }[number];
+}[number];
+
+/*
+ * IsAny guards first: for `AnyCommand` (`BRS`/`BDS` = `any`) the scan must yield
+ * `never`, otherwise the guard on `run` fires for the wildcard alias and every
+ * concrete Command fails `extends AnyCommand`.
+ */
+type DuplicateResolverNames<BRS extends unknown[], BDS extends unknown[]> = 0 extends 1 &
+  BRS[number]
+  ? never
+  : 0 extends 1 & BDS[number]
+    ? never
+    : DupWithin<BRS> | DupWithin<BDS> | DupBetween<BRS, BDS>;
 
 // ─── Core Classes ────────────────────────────────────────────────
 
@@ -845,7 +905,19 @@ export abstract class Command<
             }) &
       ValidResolverNames<BRS> &
       ValidResolverNames<BDS>,
-    subject: T,
+    // Duplicate-resolverName guard. A duplicate-free roster leaves the parameter
+    // as plain `T` (`T & unknown`); a duplicated roster intersects an unsatisfiable
+    // error-keyed requirement, so every call fails naming the duplicated literal.
+    // It must live on the subject parameter: intersected into `this` alongside the
+    // structural checks above it is silently dropped, and as an extra required
+    // argument the arity change breaks `extends AnyCommand` and the
+    // `MiddlewareCommand.run` override.
+    subject: T &
+      ([DuplicateResolverNames<BRS, BDS>] extends [never]
+        ? unknown
+        : {
+            readonly [key in DuplicateResolverNameError]: DuplicateResolverNames<BRS, BDS>;
+          }),
     object: O,
   ): R {
     // Cast to the base class to access protected _runChain — safe because this is always
@@ -1154,7 +1226,18 @@ export abstract class MiddlewareCommand<
     object: O,
   ) => MiddlewareTemplate<MiddlewareCommand<B, O, R, BRS, BDS>, BDS[number]>;
 
-  /** @internal */
+  /*
+   * The JSDoc internal marker must not appear anywhere in this override's leading
+   * comments — stripInternal scans all leading comment trivia, and a stripped
+   * override vanishes from the published `.d.ts`, where consumers would inherit
+   * the callable base `Command.run` and lose the uncallability contract (leaving
+   * only the runtime throw in the body).
+   */
+  /**
+   * Not directly invocable — `this: never` makes every call site a compile error.
+   * A `MiddlewareCommand` participates in dispatch only through a host Command's
+   * `middleware` array; use `Command.run` on the host instead.
+   */
   override run(
     this: never,
     subject: CommandSubjectUnion<MiddlewareCommand<B, O, R, BRS, BDS>>,

@@ -1,6 +1,7 @@
 /**
- * Dist type proofs — compiled by `tsc` against dist/index.d.ts via tsconfig.dist.json.
- * NOT run by vitest. Run with: pnpm typecheck:dist  (requires a prior pnpm build)
+ * Dist type proofs — compiled against dist/index.d.ts: tsconfig.test.json maps the
+ * "codascon" import to dist, so these proofs pin the published API surface.
+ * NOT run by vitest. Run with: pnpm typecheck  (requires a prior pnpm build)
  *
  * §CP (positive): correct consumer patterns that MUST compile.
  *   A failing positive proof = a regression in the published API surface.
