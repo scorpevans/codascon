@@ -427,16 +427,28 @@ type MwExec<O, R, SU> = {
 
 /*
  * Per-subject middleware coverage for a single host Subject `S`: the middleware either declares
- * a resolver method (`resolveS`) returning a `MiddlewareTemplate`-shaped value, OR declares a
- * REQUIRED `defaultResolver` callable whose returned `execute` covers `S`. The `defaultResolver`
- * branch requires the property to be present (not optional) — a middleware only gets the default
- * escape when it actually declares one.
- * `defaultResolver`'s subject parameter is typed to the middleware's `BDS`, so it covers `S` only
- * when `S` was declared defaulted.
+ * a resolver method (`resolveS`) returning a `MiddlewareTemplate`-shaped value, OR has DECLARED
+ * `S` defaulted (its `BDS`) — proven by the `declaredDefaultedSubjects` phantom map — AND
+ * declares a REQUIRED `defaultResolver` callable whose returned `execute` covers `S`.
+ *
+ * The map demand is what keeps the partition honest at registration: a merely WIDENED
+ * `defaultResolver` signature (e.g. `(subject: Dog | Cat) => …` on a middleware whose `BDS`
+ * omits Cat) satisfies the function member contravariantly but NOT the map, so the silent
+ * absorption of an undeclared subject is rejected — and the failure NAMES the missing resolver
+ * method ("Property 'resolveCat' is missing in type '{ resolveBird: … }'"). The map member is
+ * listed first and is string-keyed deliberately: TypeScript's union-constituent elaboration
+ * reports string-keyed members before symbol-keyed ones (a carrier-slot demand would always
+ * lose the pick to defaultResolver's "undefined" tail), and "declaredDefaultedSubjects" sorts
+ * before "defaultResolver". The `defaultResolver` member remains load-bearing: a middleware
+ * that declares `S` defaulted but never assigns `defaultResolver` satisfies the map yet must
+ * still be rejected — dispatching `S` would crash at runtime.
  */
 type CoverOne<O, R, S extends Subject> =
   | { [K in SubjectResolverName<S>]: (subject: S, object: Readonly<O>) => MwExec<O, R, S> }
-  | { readonly defaultResolver: (subject: S, object: Readonly<O>) => MwExec<O, R, S> };
+  | {
+      readonly declaredDefaultedSubjects: { [K in SubjectResolverName<S>]: K };
+      readonly defaultResolver: (subject: S, object: Readonly<O>) => MwExec<O, R, S>;
+    };
 
 /*
  * Intersects `CoverOne` over a tuple of host Subjects — the coverage requirement on a middleware
@@ -639,11 +651,13 @@ export abstract class Subject {
  * and defaulted (`HBDS`) subject tuples:
  *
  * 1. **Per-subject coverage** — `CoverAll` over both host tuples requires, for every host
- *    Subject `S`, that the middleware either declares `resolveS` (returning a 3-arg execute) OR a
+ *    Subject `S`, that the middleware either declares `resolveS` (returning a 3-arg execute) OR
+ *    has declared `S` defaulted (`BDS`, checked via `declaredDefaultedSubjects`) and assigned a
  *    `defaultResolver` whose execute covers `S`. This is the per-subject `(resolve | default)`
- *    partition — so a middleware that resolves some subjects and defaults others is accepted,
- *    while a middleware that omits a resolver for a subject its `defaultResolver` cannot cover is
- *    rejected. The host passes its two tuples directly — no `[...HBRS, ...HBDS]` concat.
+ *    partition — a middleware that resolves some subjects and defaults others is accepted, while
+ *    one that omits a resolver for a subject it did not declare defaulted is rejected (a widened
+ *    `defaultResolver` signature cannot absorb it). The host passes its two tuples directly —
+ *    no `[...HBRS, ...HBDS]` concat.
  *
  * 2. **Callable shape** — exposes `_runChain` with a required continuation so
  *    `Command._runChain` can thread each step through the chain.
@@ -776,6 +790,23 @@ export abstract class Command<
   // without named phantom fields polluting the Command interface.
   declare readonly [_commandBrand]: { b: B; o: O; r: R; brs: BRS; bds: BDS };
 
+  /*
+   * Registration-coverage phantom. `CoverOne`'s defaultResolver branch demands
+   * `{ [K in SubjectResolverName<S>]: K }` at each host Subject S — plain covariant
+   * containment proving S was DECLARED defaulted. A function-typed slot
+   * `(s: BDS[number]) => void` cannot express this: with BDS = [] it collapses to
+   * `(s: never) => void`, and `any` is not contravariantly assignable to `never`, so
+   * every fully-resolved command would fail `extends AnyCommand` (TS2344 cascade).
+   * The STRING key (not a slot in the symbol-keyed carrier) is deliberate — see the
+   * CoverOne comment for the error-elaboration rationale.
+   */
+  /**
+   * Compile-time phantom — always `undefined` at runtime. Maps each *defaulted* subject's
+   * `resolverName` to itself. Middleware registration coverage reads it to verify that a host
+   * Subject covered by `defaultResolver` was declared defaulted (`BDS`) by the middleware.
+   */
+  declare readonly declaredDefaultedSubjects: { [K in SubjectResolverName<BDS[number]>]: K };
+
   /**
    * Optional catch-all resolver for the *defaulted* subjects (`BDS`).
    *
@@ -819,8 +850,10 @@ export abstract class Command<
   /**
    * Command-level middleware applied to every dispatch through this Command.
    * Each element must cover every Subject in this Command's full roster (resolved
-   * plus defaulted) — declare its own subject list as a superset and implement the
-   * required resolver methods.
+   * plus defaulted) — declare its own subject list as a superset and, per subject,
+   * either implement the resolver method or declare the subject defaulted (`BDS`)
+   * and assign `defaultResolver`. A widened `defaultResolver` signature does not
+   * count as coverage for a subject the middleware did not declare defaulted.
    *
    * Each element acts as a **router**: its resolver methods select the `MiddlewareTemplate`
    * that executes for each dispatch. All per-dispatch state — timers, accumulators,
@@ -1200,9 +1233,10 @@ export type MiddlewareTemplate<
  * resolvers return `MiddlewareTemplate`s. Its subjects partition into resolved (`BRS`) and
  * defaulted (`BDS`) just like any Command. A middleware's full roster (`BRS ∪ BDS`) must be a
  * superset of any Command's roster you register it in: the compiler checks, per host Subject,
- * that the middleware either resolves it or covers it with `defaultResolver`. If a host's roster
- * is `[Student, Professor]` and the middleware handles only `[Student]`, the registration is
- * rejected.
+ * that the middleware either resolves it or has declared it defaulted (`BDS`) and covers it
+ * with `defaultResolver`. If a host's roster is `[Student, Professor]` and the middleware
+ * handles only `[Student]`, the registration is rejected — and a widened `defaultResolver`
+ * signature cannot absorb the gap; the error names the missing resolver method.
  */
 export abstract class MiddlewareCommand<
   B,
