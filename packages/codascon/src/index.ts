@@ -182,6 +182,11 @@ type CommandSignature<
  * @example
  * class AccessCmd extends Command<Person, Building, Result, [Student]> { ... }
  * type T = CommandObject<AccessCmd>;  // Building
+ *
+ * No IsAny guard here or on `CommandReturn`/`CommandBase`, unlike `CommandName` /
+ * `CommandResolvedSubjects` / `CommandDefaultedSubjects`: those feed mapped-type keys, where
+ * `any` must collapse to `never` to avoid spurious entries. `O`/`R`/`B` land in value
+ * positions, where `any` in → `any` out is the correct degradation.
  */
 /** Extracts the object type (`O`) from a Command — the context/payload passed to resolver methods and `execute`. Returns `never` if `C` does not extend `Command`. */
 export type CommandObject<C> = C extends CommandSignature<any, infer O, any, any, any> ? O : never;
@@ -357,6 +362,17 @@ type CommandSubjectStrategies<C extends AnyCommand, REQ extends CommandSubjectUn
 };
 
 /*
+ * Readonly view of the object for strategy-selection CLASS MEMBERS (`defaultResolver`).
+ * IsAny-guarded because `Readonly<any>` is not `any` — it evaluates to a mapped object type
+ * that is not contravariantly compatible with concrete `O`s, so a bare `Readonly<O>` in a
+ * class member makes every concrete Command fail `extends AnyCommand` (the wildcard's member
+ * would demand `Readonly<any>` where the subclass declares `Readonly<Ctx>`). Demand-side
+ * positions (`Visit`, `CoverOne`, `run`'s `this` constraint) use `Readonly<O>` directly —
+ * they are requirements checked against classes, never members of the wildcard class type.
+ */
+type SelectionView<O> = 0 extends 1 & O ? O : Readonly<O>;
+
+/*
  * Structural execute-shape used by middleware coverage checks. Parameterized by `O`/`R`/`SU`
  * directly — NOT a `MiddlewareCommand` class `C`. Using a class `C` here would drag in class
  * invariance via the `_mwCache` field, making a concrete middleware's `MiddlewareTemplate`
@@ -423,6 +439,11 @@ type CoverAll<O, R, Subjects extends Subject[]> = Subjects extends [
  *
  * The IsAny guard (`0 extends 1 & BSL[K]`) prevents false positives when `BSL`
  * contains `any`.
+ *
+ * An empty roster (`BSL = []`) degrades gracefully: the mapped tuple is `{}`, so
+ * `{}[number]` is `never`, and `UnionToIntersection<never>` evaluates to `unknown`
+ * (its infer position collects no candidates) — leaving the `this` demand
+ * unconstrained, so all-defaulted commands (`BRS = []`) keep `run` callable.
  */
 type ValidResolverNames<BSL extends unknown[]> = UnionToIntersection<
   {
@@ -502,6 +523,15 @@ type DuplicateResolverNames<BRS extends unknown[], BDS extends unknown[]> = 0 ex
  * `CommandSubjectStrategies`, `ValidResolverNames`, and `DuplicateResolverNames` — see
  * those types.
  *
+ * resolverNames colliding with inherited Command members (`"toString"`, `"run"`,
+ * `"middleware"`, …) are rejected incidentally by the same machinery: the demanded resolver
+ * signature never matches the inherited member, so `run` is uncallable — though the error
+ * does not name the collision. Only `"defaultResolver"` is reserved explicitly, because it
+ * is the one collision whose demanded signature a Command could actually satisfy. Untyped
+ * (JavaScript) callers bypassing these checks hit the inherited member at runtime — the `in`
+ * check in `getCommandStrategy` walks the prototype chain — and fail with an opaque
+ * TypeError; accepted, in keeping with the minimal runtime footprint.
+ *
  * ## The `getCommandStrategy` Method
  *
  * Performs the Subject's half of double dispatch: `command.run(subject, object)` delegates
@@ -532,7 +562,7 @@ export abstract class Subject {
       | {
           readonly defaultResolver: (
             subject: CommandSubjectUnion<C>,
-            object: CommandObject<C>,
+            object: Readonly<CommandObject<C>>,
           ) => Template<C, CommandSubjectUnion<C>>;
         },
     object: CommandObject<C>,
@@ -720,7 +750,9 @@ export abstract class Command<
    * `BDS` declares which subjects are intentionally default-resolved. When `BDS`
    * is non-empty, `run()` requires `defaultResolver` to be assigned. It is called
    * with the dispatched `(subject, object)` — exactly like a specific resolver
-   * method — and returns the Template whose `execute` handles that subject, so the
+   * method, including the `Readonly` object view (selection must not mutate the
+   * object; mutation belongs in `execute`) — and returns the Template whose
+   * `execute` handles that subject, so the
    * single collective catch-all may branch among Strategy classes per call. Its
    * returned Template must accept any subject in `BDS[number]`. When `BDS` is empty
    * (the default), no `defaultResolver` is required or expected — every subject is
@@ -730,7 +762,7 @@ export abstract class Command<
    * when no matching resolver method is found for the dispatched subject's `resolverName`.
    *
    * **MiddlewareCommand note**: `MiddlewareCommand` narrows this to return a
-   * `MiddlewareTemplate<MiddlewareCommand<B,O,R,BRS,BDS>, any[], BDS[number]>`, whose
+   * `MiddlewareTemplate<MiddlewareCommand<B,O,R,BRS,BDS>, BDS[number]>`, whose
    * `execute` accepts an `inner` continuation as a required third argument. The
    * implementation must call `inner.run(subject, object)` to forward control down the chain.
    */
@@ -740,10 +772,16 @@ export abstract class Command<
    * param is not contravariantly assignable to `never` → every concrete command then fails
    * `extends AnyCommand` (TS2344 cascade). The generic constraint avoids it, exactly like
    * `Template.execute<T extends SU>`. See ts-hack MEMORY "defaultResolver is now a CALLABLE field".
+   *
+   * `declare` is equally load-bearing, for the RUNTIME: `getCommandStrategy` falls back on a
+   * `"defaultResolver" in command` check. With `useDefineForClassFields` (on under the ES2022
+   * target) a non-`declare` optional field would be emitted as a class field defined as
+   * `undefined` on every instance, making that check always true — an unresolved dispatch would
+   * then crash calling `undefined` instead of throwing the descriptive no-resolver error.
    */
   declare readonly defaultResolver?: <T extends BDS[number]>(
     subject: T,
-    object: O,
+    object: SelectionView<O>,
   ) => Template<Command<B, O, R, BRS, BDS>, BDS[number]>;
 
   // Lazily populated by `_runChain` on the first dispatch. Caches the result of
@@ -753,6 +791,12 @@ export abstract class Command<
   // `MiddlewareElement` takes the host's two tuples directly and covers the full roster
   // per-subject — no `[...BRS, ...BDS]` concat needed.
   protected _mwCache?: MiddlewareElement<B, O, R, BRS, BDS>[];
+
+  // Composed middleware chain, built lazily by `_runChain` on the first middleware-bearing
+  // dispatch. Cacheable here because the terminal step captures only `this`.
+  // `MiddlewareCommand._runChain` cannot share it: its terminal step captures the per-call
+  // continuation, so it must compose the chain on every call.
+  private _chainCache?: Runnable<CommandSubjectUnion<Command<B, O, R, BRS, BDS>>, O, R>;
 
   /**
    * Command-level middleware applied to every dispatch through this Command.
@@ -792,11 +836,13 @@ export abstract class Command<
     const mw = this._mwCache ?? (this._mwCache = this.middleware);
     if (mw.length === 0) return this._dispatch(subject, object, undefined as never);
     type SU = CommandSubjectUnion<Command<B, O, R, BRS, BDS>>;
-    return mw
-      .reduceRight((next, m) => ({ run: (s: SU, o: O): R => m._runChain(s, o, next) }), {
-        run: (s: SU, o: O): R => this._dispatch(s, o, undefined as never),
-      })
-      .run(subject, object);
+    return (
+      this._chainCache ??
+      (this._chainCache = mw.reduceRight<Runnable<SU, O, R>>(
+        (next, m) => ({ run: (s: SU, o: O): R => m._runChain(s, o, next) }),
+        { run: (s: SU, o: O): R => this._dispatch(s, o, undefined as never) },
+      ))
+    ).run(subject, object);
   }
 
   /** @internal */
@@ -840,7 +886,7 @@ export abstract class Command<
           : {
               readonly defaultResolver: (
                 subject: BDS[number],
-                object: O,
+                object: Readonly<O>,
               ) => Template<Command<B, O, R, BRS, BDS>, BDS[number]>;
             }) &
       ValidResolverNames<BRS> &
@@ -926,6 +972,12 @@ export type Template<
   execute: <T extends SU>(subject: T, object: CommandObject<C>, inner: never) => CommandReturn<C>;
 };
 
+/*
+ * `Omit<Template<C, SU>, "execute">` is currently `{}` — `Template` is single-member — but is
+ * kept deliberately as the semantic rendering: a MiddlewareTemplate IS a Template with
+ * `execute` replaced by the continuation-taking form. Any member `Template` gains later flows
+ * through without this type changing.
+ */
 /**
  * The Template type for `MiddlewareCommand` resolver methods. Use this as the
  * return type of resolver methods in a `MiddlewareCommand` subclass when you
@@ -1108,10 +1160,10 @@ export abstract class MiddlewareCommand<
    * The implementation must call `inner.run(subject, object)` to forward control down
    * the chain. The signature makes this requirement explicit; TypeScript cannot enforce it.
    */
-  /* Same generic-or-`extends AnyCommand`-breaks rule as `Command.defaultResolver` above. */
+  /* Same generic-or-`extends AnyCommand`-breaks rule and load-bearing `declare` as `Command.defaultResolver` above. */
   declare readonly defaultResolver?: <T extends BDS[number]>(
     subject: T,
-    object: O,
+    object: SelectionView<O>,
   ) => MiddlewareTemplate<MiddlewareCommand<B, O, R, BRS, BDS>, BDS[number]>;
 
   /*
